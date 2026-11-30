@@ -6,273 +6,725 @@ import android.os.Looper;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.math.BigDecimal;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Quản lý kết nối dữ liệu phòng, kiểm tra số dư liên tục mỗi 1s và cập nhật nhật ký.
- */
+import okhttp3.HttpUrl;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
 public class RoomConnection {
-    private static final String BASE_URL = "https://gs2.qm7.playmidas552.net";
-    private static final String GAME_ORIGIN = "https://cdn.playmidas552.net";
-    private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
+    static final String BASE_URL    = "https://gs2.qm7.playmidas552.net";
+    static final String GAME_ORIGIN = "https://cdn.playmidas552.net";
+    static final String WS_URL      = "wss://socket2.qm7.playmidas552.net/ws";
+    static final String PLAYER      = "bm-player";
+    static final String BANKER      = "bm-banker";
+    static final String GAME_CODE   = "baccarat-multi";
 
-    public interface Listener {
-        void onUpdate();
-    }
+    private static final long WS_RECONNECT_MS  = 3000L;
+    private static final long BALANCE_POLL_MS  = 3000L;
+    private static final long REST_SYNC_MS     = 2000L;
+    private static final long HEARTBEAT_MS     = 20000L;
+    private static final long MIN_REMAINING_MS = 2000L;
 
-    public volatile boolean running = false;
-    public boolean loadingRooms = false;
-    public String status = "Sẵn sàng";
-    public volatile BigDecimal balanceA = BigDecimal.ZERO;
-    public volatile BigDecimal balanceB = BigDecimal.ZERO;
-    public final int[] counts = new int[]{0, 0, 0, 0}; // 0: Player, 1: Banker, 2: Tie, 3: Khác
+    // public state (read by MainActivity)
+    public volatile boolean running;
+    public volatile boolean loadingRooms;
+    public volatile String status = "Sẵn sàng";
+    public volatile BigDecimal balanceA = null;
+    public volatile BigDecimal balanceB = null;
+    public final int[] counts = new int[4]; // [player, banker, tie, unknown]
     public final List<String> journal = Collections.synchronizedList(new ArrayList<>());
 
-    private final Listener listener;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private Thread balanceThread;
-    private boolean isVisible = true;
+    public volatile BigDecimal cumulativeBet = BigDecimal.ZERO;
+    public volatile BigDecimal pnlA = BigDecimal.ZERO;
+    public volatile BigDecimal pnlB = BigDecimal.ZERO;
+    public volatile int betRounds = 0;
 
-    public RoomConnection(Listener listener) {
-        this.listener = listener;
+    // config
+    private volatile int betAmount = 100;
+    private volatile double targetBet = 0;
+    private volatile double minBalance = 0;
+    private volatile Map<String, Integer> roomAmounts = Collections.emptyMap();
+    private volatile Set<String> rooms = Collections.emptySet();
+    private volatile String tokenA = "", tokenB = "";
+    private volatile String playerId = "", lobbyId = "";
+
+    // internal
+    private final Runnable onChange;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final OkHttpClient http = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build();
+    private volatile WebSocket ws;
+    private volatile boolean stopRequested;
+    private volatile boolean visible = true;
+    private ScheduledExecutorService scheduler;
+    private ExecutorService betPool;
+    private volatile long lastReconnect = 0;
+    private final Set<String> betRoundsPlaced = Collections.synchronizedSet(new LinkedHashSet<>());
+    private final Set<String> betInfoRounds   = Collections.synchronizedSet(new LinkedHashSet<>());
+    private final Set<String> countedHandRounds = Collections.synchronizedSet(new LinkedHashSet<>());
+    private volatile double balACache = -1, balBCache = -1;
+    private final Map<String, String> roundToRoom    = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, String> channelToRoom  = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, JSONObject> pendingEvents = Collections.synchronizedMap(new HashMap<>());
+
+    public RoomConnection(Runnable onChange) { this.onChange = onChange; }
+
+    // ─── static helpers ─────────────────────────────────────────
+    public static boolean validToken(String s) {
+        return s != null && s.length() >= 8 && s.length() <= 2048;
     }
 
-    public void setVisible(boolean visible) {
-        this.isVisible = visible;
-    }
-
-    public static boolean validToken(String token) {
-        return token != null && token.trim().length() >= 8;
-    }
-
-    public static Set<String> parseRooms(String text) {
-        Set<String> set = new LinkedHashSet<>();
-        if (text == null) return set;
-        String[] lines = text.split("[\r\n,;]+");
-        for (String line : lines) {
-            String trimmed = line.trim();
-            if (!trimmed.isEmpty()) {
-                set.add(trimmed);
+    private static final Pattern ID_TOKEN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    public static Set<String> parseRooms(String raw) {
+        Set<String> out = new LinkedHashSet<>();
+        if (raw == null) return out;
+        for (String line : raw.split("[\\s,;]+")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (ID_TOKEN.matcher(t).matches()
+                    && !"rounds".equalsIgnoreCase(t)
+                    && !"api".equalsIgnoreCase(t)) {
+                out.add(t);
             }
         }
-        return set;
+        return out;
     }
 
-    public static String outcomeLabel(int index) {
-        switch (index) {
-            case 0: return "Cửa A (Con / Player)";
-            case 1: return "Cửa B (Cái / Banker)";
+    public static String outcomeLabel(int i) {
+        switch (i) {
+            case 0: return "Con (Player)";
+            case 1: return "Cái (Banker)";
             case 2: return "Hòa (Tie)";
-            default: return "Khác / Bỏ qua";
+            default: return "Khác";
         }
     }
 
-    public void start(String tokenA, String tokenB, Set<String> rooms, String playerId, String lobbyId) {
-        running = true;
-        status = "Đang theo dõi " + rooms.size() + " phòng";
-        log("Bắt đầu phiên theo dõi. Số phòng: " + rooms.size());
-        notifyUpdate();
+    // ─── lifecycle ──────────────────────────────────────────────
+    public void setVisible(boolean v) { visible = v; }
+    public void destroy() { stop(); }
 
-        // Bắt đầu luồng kiểm tra số dư liên tục 1 giây / lần
-        startBalanceLoop(tokenA, tokenB);
-
-        mainHandler.postDelayed(() -> {
-            if (!running) return;
-            status = "Đang kiểm tra số dư (1s/lần)";
-            notifyUpdate();
-        }, 1000);
+    public void start(String tokenA, String tokenB, Set<String> rooms,
+                      String playerId, String lobbyId) {
+        start(tokenA, tokenB, rooms, playerId, lobbyId,
+                betAmount, targetBet, minBalance, "");
     }
 
-    public void stop() {
+    public synchronized void start(String tokenA, String tokenB, Set<String> rooms,
+                                   String playerId, String lobbyId,
+                                   int betAmount, double targetBet, double minBalance,
+                                   String roomAmountsRaw) {
+        if (running) return;
+        this.tokenA = tokenA == null ? "" : tokenA;
+        this.tokenB = tokenB == null ? "" : tokenB;
+        this.rooms = new LinkedHashSet<>(rooms);
+        this.playerId = playerId == null ? "" : playerId.trim();
+        this.lobbyId  = lobbyId  == null ? "" : lobbyId.trim();
+        this.betAmount = Math.max(1, betAmount);
+        this.targetBet = Math.max(0, targetBet);
+        this.minBalance = Math.max(0, minBalance);
+        this.roomAmounts = parseRoomAmounts(roomAmountsRaw);
+        this.stopRequested = false;
+        this.betRoundsPlaced.clear();
+        this.betInfoRounds.clear();
+        this.countedHandRounds.clear();
+        this.roundToRoom.clear();
+        this.channelToRoom.clear();
+        this.pendingEvents.clear();
+        this.cumulativeBet = BigDecimal.ZERO;
+        this.pnlA = BigDecimal.ZERO;
+        this.pnlB = BigDecimal.ZERO;
+        this.betRounds = 0;
+        Arrays.fill(counts, 0);
+        synchronized (journal) { journal.clear(); }
+        balACache = -1; balBCache = -1;
+
+        running = true;
+        status = "Đang kết nối…";
+        betPool = Executors.newFixedThreadPool(Math.max(1, Math.min(8, rooms.size())));
+        scheduler = Executors.newScheduledThreadPool(3);
+        scheduler.scheduleWithFixedDelay(this::balanceTick,  0,     BALANCE_POLL_MS, TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(this::restSyncTick, 2000,  REST_SYNC_MS,    TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(this::heartbeatTick, 1000, HEARTBEAT_MS,    TimeUnit.MILLISECONDS);
+        connectWs();
+        pushUpdate();
+    }
+
+    public synchronized void stop() {
+        stopRequested = true;
         running = false;
         status = "Đã dừng";
-        if (balanceThread != null) {
-            balanceThread.interrupt();
-            balanceThread = null;
-        }
-        log("Đã dừng phiên theo dõi.");
-        notifyUpdate();
+        try { if (ws != null) ws.close(1000, "stop"); } catch (Exception ignored) {}
+        ws = null;
+        if (scheduler != null) { scheduler.shutdownNow(); scheduler = null; }
+        if (betPool != null) { betPool.shutdownNow(); betPool = null; }
+        pushUpdate();
     }
 
-    /**
-     * Luồng chạy nền kiểm tra số dư liên tục mỗi 1 giây (1s).
-     */
-    private void startBalanceLoop(String tokenA, String tokenB) {
-        if (balanceThread != null && balanceThread.isAlive()) {
-            balanceThread.interrupt();
-        }
-
-        balanceThread = new Thread(() -> {
-            log("Khởi động luồng check số dư liên tục 1s...");
-            while (running) {
-                boolean changed = false;
-
-                BigDecimal balA = fetchBalance(tokenA);
-                if (balA != null && !balA.equals(balanceA)) {
-                    balanceA = balA;
-                    changed = true;
-                }
-
-                BigDecimal balB = fetchBalance(tokenB);
-                if (balB != null && !balB.equals(balanceB)) {
-                    balanceB = balB;
-                    changed = true;
-                }
-
-                if (changed) {
-                    notifyUpdate();
-                }
-
-                try {
-                    Thread.sleep(1000); // Lặp lại đúng 1 giây
-                } catch (InterruptedException e) {
-                    break;
-                }
-            }
-        }, "BalanceMonitorThread_1s");
-
-        balanceThread.setDaemon(true);
-        balanceThread.start();
+    private void pushUpdate() {
+        if (onChange != null) main.post(onChange);
     }
 
-    /**
-     * Gọi API lấy số dư mới nhất từ plays endpoint
-     */
-    private BigDecimal fetchBalance(String token) {
-        if (!validToken(token)) return null;
-        HttpURLConnection conn = null;
+    private void journal(String msg) {
+        String stamp = new java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                .format(new Date());
+        journal.add(stamp + "  " + msg);
+        while (journal.size() > 500) journal.remove(0);
+        pushUpdate();
+    }
+
+    // ─── WebSocket ──────────────────────────────────────────────
+    private void connectWs() {
+        if (stopRequested) return;
         try {
-            URL url = new URL(BASE_URL + "/table/api/plays?q=%7B%22s%22:[%22created_at+DESC%22]%7D&page=1&per_page=1");
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setRequestProperty("x-authentication-token", token);
-            conn.setRequestProperty("game-identifier", "baccarat-multi");
-            conn.setRequestProperty("Origin", GAME_ORIGIN);
-            conn.setRequestProperty("Referer", GAME_ORIGIN + "/");
-            conn.setRequestProperty("User-Agent", USER_AGENT);
-            conn.setRequestProperty("Accept", "application/json, text/plain, */*");
-            conn.setConnectTimeout(3000);
-            conn.setReadTimeout(3000);
+            Request req = new Request.Builder().url(WS_URL)
+                    .header("User-Agent",
+                            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+                                    + "(KHTML, like Gecko) Chrome/155.0.0.0 Mobile Safari/537.36")
+                    .header("Origin", GAME_ORIGIN)
+                    .build();
+            ws = http.newWebSocket(req, new WsListener());
+            status = "Đang mở WS…";
+            pushUpdate();
+        } catch (Exception e) {
+            journal("WS connect lỗi: " + e.getMessage());
+            scheduleReconnect();
+        }
+    }
 
-            if (conn.getResponseCode() == 200) {
-                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
+    private void scheduleReconnect() {
+        if (stopRequested || scheduler == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastReconnect < WS_RECONNECT_MS) return;
+        lastReconnect = now;
+        try {
+            scheduler.schedule(() -> { if (!stopRequested) connectWs(); },
+                    WS_RECONNECT_MS, TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {}
+    }
 
-                JSONObject json = new JSONObject(sb.toString());
-                JSONArray plays = json.optJSONArray("plays");
-                if (plays != null && plays.length() > 0) {
-                    JSONObject firstPlay = plays.getJSONObject(0);
-                    JSONObject player = firstPlay.optJSONObject("player");
-                    if (player != null && player.has("balance")) {
-                        return new BigDecimal(player.optString("balance", "0"));
-                    }
+    private class WsListener extends WebSocketListener {
+        @Override public void onOpen(WebSocket webSocket, Response response) {
+            status = "WS đã kết nối";
+            journal("WS mở, đang gửi subscribe.");
+            try {
+                if (!playerId.isEmpty()) {
+                    JSONObject p = new JSONObject().put("playerId", playerId).put("gameCode", GAME_CODE);
+                    webSocket.send("player," + new JSONArray().put("subscribe").put(p).toString());
                 }
+                if (!lobbyId.isEmpty()) {
+                    JSONObject l = new JSONObject().put("lobbyId", lobbyId).put("gameCode", GAME_CODE);
+                    webSocket.send("lobby," + new JSONArray().put("subscribe").put(l).toString());
+                }
+                for (String rid : rooms) {
+                    JSONObject r = new JSONObject().put("roomId", rid).put("gameCode", GAME_CODE);
+                    webSocket.send("room," + new JSONArray().put("subscribe").put(r).toString());
+                }
+                journal("Đã gửi subscribe " + rooms.size() + " room.");
+            } catch (Exception e) {
+                journal("Subscribe lỗi: " + e.getMessage());
             }
-        } catch (Exception ignored) {
-        } finally {
-            if (conn != null) conn.disconnect();
+            pushUpdate();
+        }
+
+        @Override public void onMessage(WebSocket webSocket, String text) {
+            try { handleWsMessage(text); } catch (Exception ignored) {}
+        }
+
+        @Override public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+            journal("WS lỗi: " + (t == null ? "unknown" : t.getMessage()));
+            status = "WS mất kết nối";
+            pushUpdate();
+            scheduleReconnect();
+        }
+
+        @Override public void onClosed(WebSocket webSocket, int code, String reason) {
+            status = "WS đã đóng";
+            pushUpdate();
+            scheduleReconnect();
+        }
+    }
+
+    private void handleWsMessage(String raw) {
+        if (raw == null) return;
+        String text = raw.trim();
+        if (text.isEmpty()) return;
+        if (text.startsWith("room,")) text = text.substring(5).trim();
+        if (text.equals("pong") || text.equals("ping")
+                || text.equals("\"pong\"") || text.equals("\"ping\"")) return;
+        int openBracket = text.indexOf('[');
+        if (openBracket > 0) text = text.substring(openBracket);
+        JSONArray arr;
+        try { arr = new JSONArray(text); } catch (Exception e) { return; }
+        if (arr.length() < 2) return;
+        String event = arr.optString(0, "");
+        JSONObject payload = arr.optJSONObject(1);
+        if (payload == null) return;
+        if (!"roundStartBet".equals(event) && !"roundCloseBet".equals(event)) return;
+        JSONObject rnd = payload.optJSONObject("round");
+        if (rnd == null) return;
+        String roundId = rnd.optString("id", "");
+        if (roundId.isEmpty()) return;
+        String channelId = payload.optString("channelId", "");
+        if (channelId.isEmpty()) channelId = null;
+
+        String roomId = extractRoom(payload);
+        if ((roomId == null || roomId.isEmpty())
+                && channelId != null && rooms.contains(channelId)) {
+            roomId = channelId;
+        }
+        if (roomId == null || roomId.isEmpty()) roomId = roundToRoom.get(roundId);
+        if ((roomId == null || roomId.isEmpty()) && channelId != null)
+            roomId = channelToRoom.get(channelId);
+
+        String state = rnd.optString("state", "");
+        String closeAt = rnd.optString("closeBetAt", "");
+        JSONObject betOptions = rnd.optJSONObject("betOptionsResult");
+
+        if (roomId != null && !roomId.isEmpty()) {
+            roundToRoom.put(roundId, roomId);
+            if (channelId != null) channelToRoom.put(channelId, roomId);
+            if (rooms.contains(roomId)) {
+                if ("roundStartBet".equals(event) && "betting".equals(state)) {
+                    handleRoundStart(roomId, roundId, closeAt);
+                } else if ("roundCloseBet".equals(event)) {
+                    recordHandOutcome(roundId, betOptions);
+                    handleRoundClose(roomId, roundId, betOptions);
+                }
+                return;
+            }
+        }
+
+        try {
+            JSONObject pe = new JSONObject();
+            pe.put("event", event);
+            pe.put("state", state);
+            pe.put("closeBetAt", closeAt);
+            if (channelId != null) pe.put("channelId", channelId);
+            if (betOptions != null) pe.put("betOptionsResult", betOptions);
+            pendingEvents.put(roundId, pe);
+        } catch (Exception ignored) {}
+    }
+
+    private String extractRoom(JSONObject payload) {
+        JSONObject room = payload.optJSONObject("room");
+        if (room != null) {
+            String id = room.optString("id", "");
+            if (!id.isEmpty()) return id;
+            id = room.optString("roomId", "");
+            if (!id.isEmpty()) return id;
+        }
+        String rid = payload.optString("roomId", "");
+        if (!rid.isEmpty()) return rid;
+        JSONObject rnd = payload.optJSONObject("round");
+        if (rnd != null) {
+            rid = rnd.optString("roomId", "");
+            if (!rid.isEmpty()) return rid;
+            rid = rnd.optString("room_id", "");
+            if (!rid.isEmpty()) return rid;
         }
         return null;
     }
 
-    /**
-     * Tải danh sách phòng trực tiếp từ máy chủ API
-     */
-    public void loadRooms(String tokenA, Consumer<List<String>> onSuccess, Consumer<String> onError) {
-        loadingRooms = true;
-        notifyUpdate();
-
-        new Thread(() -> {
-            HttpURLConnection conn = null;
+    // ─── REST mapping ───────────────────────────────────────────
+    private void restSyncTick() {
+        if (stopRequested) return;
+        if (pendingEvents.isEmpty()) return;
+        for (String rid : rooms) {
+            if (stopRequested || pendingEvents.isEmpty()) return;
             try {
-                URL url = new URL(BASE_URL + "/table/api/rounds");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setRequestProperty("x-authentication-token", tokenA);
-                conn.setRequestProperty("game-identifier", "baccarat-multi");
-                conn.setRequestProperty("Origin", GAME_ORIGIN);
-                conn.setRequestProperty("Referer", GAME_ORIGIN + "/");
-                conn.setRequestProperty("User-Agent", USER_AGENT);
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-
-                int code = conn.getResponseCode();
-                if (code == 200) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    br.close();
-
-                    Set<String> roomIds = new LinkedHashSet<>();
-                    Pattern pattern = Pattern.compile("(?i)\"(?:roomId|room_id)\"\\s*:\\s*\"?([a-zA-Z0-9_-]{1,64})\"?");
-                    Matcher matcher = pattern.matcher(sb.toString());
-                    while (matcher.find()) {
-                        roomIds.add(matcher.group(1));
+                HttpUrl url = HttpUrl.parse(BASE_URL + "/table/api/rounds")
+                        .newBuilder()
+                        .addQueryParameter("room_ids[]", rid)
+                        .build();
+                Request req = new Request.Builder().url(url)
+                        .header("game-identifier", GAME_CODE)
+                        .header("origin", GAME_ORIGIN)
+                        .header("referer", GAME_ORIGIN + "/")
+                        .header("x-client-id", "null")
+                        .header("x-authentication-token", tokenA)
+                        .header("User-Agent", "Mozilla/5.0")
+                        .build();
+                try (Response res = http.newCall(req).execute()) {
+                    if (res.code() != 200 || res.body() == null) continue;
+                    String body = res.body().string();
+                    JSONArray data = null;
+                    if (body.trim().startsWith("[")) data = new JSONArray(body);
+                    else {
+                        JSONObject root = new JSONObject(body);
+                        for (String k : new String[]{"data", "rounds", "items", "results"}) {
+                            JSONArray v = root.optJSONArray(k);
+                            if (v != null) { data = v; break; }
+                        }
                     }
+                    if (data == null) continue;
+                    for (int i = 0; i < data.length(); i++) {
+                        JSONObject item = data.optJSONObject(i);
+                        if (item == null) continue;
+                        JSONArray rounds = item.optJSONArray("rounds");
+                        if (rounds != null) {
+                            for (int j = 0; j < rounds.length(); j++) {
+                                JSONObject r = rounds.optJSONObject(j);
+                                if (r != null) applyMapping(rid, r);
+                            }
+                        } else {
+                            applyMapping(rid, item);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    }
 
-                    List<String> result = new ArrayList<>(roomIds);
-                    mainHandler.post(() -> {
-                        loadingRooms = false;
-                        notifyUpdate();
-                        onSuccess.accept(result);
-                    });
-                } else {
-                    mainHandler.post(() -> {
-                        loadingRooms = false;
-                        notifyUpdate();
-                        onError.accept("Máy chủ phản hồi HTTP " + code);
-                    });
+    private void applyMapping(String roomId, JSONObject rnd) {
+        String rid = rnd.optString("id", "");
+        if (rid.isEmpty()) return;
+        roundToRoom.put(rid, roomId);
+        JSONObject pending = pendingEvents.remove(rid);
+        if (pending == null) return;
+        String channelId = pending.optString("channelId", "");
+        if (!channelId.isEmpty()) channelToRoom.put(channelId, roomId);
+        String event = pending.optString("event", "");
+        String state = pending.optString("state", "");
+        String closeAt = pending.optString("closeBetAt", "");
+        JSONObject betOptions = pending.optJSONObject("betOptionsResult");
+        if ("roundStartBet".equals(event) && "betting".equals(state)) {
+            handleRoundStart(roomId, rid, closeAt);
+        } else if ("roundCloseBet".equals(event)) {
+            recordHandOutcome(rid, betOptions);
+            handleRoundClose(roomId, rid, betOptions);
+        }
+    }
+
+    // ─── Balance ────────────────────────────────────────────────
+    private void balanceTick() {
+        if (stopRequested) return;
+        try {
+            double a = fetchBalance(tokenA);
+            if (a >= 0) { balACache = a; balanceA = BigDecimal.valueOf(a); }
+            double b = fetchBalance(tokenB);
+            if (b >= 0) { balBCache = b; balanceB = BigDecimal.valueOf(b); }
+            if (minBalance > 0 && balACache >= 0 && balBCache >= 0
+                    && (balACache < minBalance || balBCache < minBalance)) {
+                requestStop("Số dư dưới ngưỡng " + (long) minBalance + "đ.");
+            }
+            pushUpdate();
+        } catch (Exception ignored) {}
+    }
+
+    private double fetchBalance(String token) {
+        if (token == null || token.isEmpty()) return -1;
+        String url = BASE_URL
+                + "/table/api/plays?q=%7B%22s%22:%5B%22created_at+DESC%22%5D%7D&page=1&per_page=1";
+        Request req = new Request.Builder().url(url)
+                .header("x-authentication-token", token)
+                .header("x-client-id", "null")
+                .header("game-identifier", GAME_CODE)
+                .header("origin", GAME_ORIGIN)
+                .header("referer", GAME_ORIGIN + "/")
+                .build();
+        try (Response res = http.newCall(req).execute()) {
+            if (res.code() != 200 || res.body() == null) return -1;
+            JSONObject root = new JSONObject(res.body().string());
+            JSONArray plays = root.optJSONArray("plays");
+            if (plays == null || plays.length() == 0) return -1;
+            JSONObject first = plays.optJSONObject(0);
+            if (first == null) return -1;
+            JSONObject player = first.optJSONObject("player");
+            if (player == null) return -1;
+            return player.optDouble("balance", -1);
+        } catch (Exception e) { return -1; }
+    }
+
+    // ─── Heartbeat ──────────────────────────────────────────────
+    private void heartbeatTick() {
+        if (stopRequested || ws == null) return;
+        try { ws.send("ping"); } catch (Exception ignored) {}
+    }
+
+    // ─── Hand stats ─────────────────────────────────────────────
+    private void recordHandOutcome(String roundId, JSONObject betOptions) {
+        if (!countedHandRounds.add(roundId)) return;
+        if (countedHandRounds.size() > 10000) {
+            Iterator<String> it = countedHandRounds.iterator();
+            for (int i = 0; i < 2000 && it.hasNext(); i++) { it.next(); it.remove(); }
+        }
+        Double pOut = toPayout(betOptions, PLAYER);
+        Double bOut = toPayout(betOptions, BANKER);
+        counts[3]++;
+        if (pOut != null && bOut != null) {
+            if (pOut == 1.0 && bOut == -1.0)                              { counts[3]--; counts[0]++; }
+            else if (pOut == -1.0 && (bOut == 1.0 || bOut == 0.95))       { counts[3]--; counts[1]++; }
+            else if (pOut == 0.0 && bOut == 0.0)                          { counts[3]--; counts[2]++; }
+        }
+        pushUpdate();
+    }
+
+    // ─── Betting ────────────────────────────────────────────────
+    private void handleRoundStart(String roomId, String roundId, String closeAtIso) {
+        if (stopRequested) return;
+        if (targetReached()) { requestStop("Đạt tổng cược mục tiêu."); return; }
+        if (!rooms.contains(roomId)) return;
+        if (!betRoundsPlaced.add(roundId)) return;
+        long remaining = remainingMs(closeAtIso);
+        if (remaining < MIN_REMAINING_MS) {
+            journal("⏰ " + tail(roundId) + " chỉ còn " + remaining + "ms, bỏ qua.");
+            return;
+        }
+        final int amount = roomAmounts.getOrDefault(roomId, betAmount);
+        if (!hasEnoughBalance(amount)) {
+            journal("⚠️ Bỏ qua " + tail(roundId) + " — thiếu số dư.");
+            return;
+        }
+        deductEstimatedBalance(amount);
+        journal("⚡ Cược " + shortRoom(roomId) + " #" + tail(roundId) + " · " + amount + "đ");
+
+        if (betPool == null) return;
+        betPool.submit(() -> {
+            BetCall pa = placeBet(tokenA, roomId, PLAYER, 1);
+            BetCall pb = placeBet(tokenB, roomId, BANKER, 1);
+            if (!pa.ok && !pb.ok) {
+                refundEstimated(amount);
+                journal("❌ Cược fail cả 2: A=" + pa.detail + " B=" + pb.detail);
+                return;
+            }
+            if (!pa.ok || !pb.ok) {
+                journal("⚠️ Cược một phần: A=" + pa.ok + " B=" + pb.ok);
+                return;
+            }
+            int remainder = amount - 1;
+            if (remainder > 0) {
+                BetCall ra = placeBet(tokenA, roomId, PLAYER, remainder);
+                BetCall rb = placeBet(tokenB, roomId, BANKER, remainder);
+                if (!ra.ok || !rb.ok) {
+                    refundEstimated(remainder);
+                    journal("❌ Cược phần còn lại fail: A=" + ra.ok + " B=" + rb.ok);
+                    return;
+                }
+            }
+            betInfoRounds.add(roundId);
+            journal("🔥 Cược OK " + shortRoom(roomId) + " #" + tail(roundId)
+                    + " · A PLAYER " + amount + " · B BANKER " + amount);
+        });
+    }
+
+    private void handleRoundClose(String roomId, String roundId, JSONObject result) {
+        if (!betInfoRounds.remove(roundId)) return;
+        int amount = roomAmounts.getOrDefault(roomId, betAmount);
+        Double pOut = toPayout(result, PLAYER);
+        Double bOut = toPayout(result, BANKER);
+
+        BigDecimal dA = BigDecimal.ZERO, dB = BigDecimal.ZERO;
+        if (pOut != null) {
+            if (pOut == 1.0) dA = BigDecimal.valueOf(amount);
+            else if (pOut == -1.0) dA = BigDecimal.valueOf(-amount);
+        }
+        if (bOut != null) {
+            if (bOut == 1.0) dB = BigDecimal.valueOf(amount);
+            else if (bOut == 0.95) dB = BigDecimal.valueOf(amount * 0.95d);
+            else if (bOut == -1.0) dB = BigDecimal.valueOf(-amount);
+        }
+        pnlA = pnlA.add(dA);
+        pnlB = pnlB.add(dB);
+
+        boolean tie = (pOut != null && bOut != null && pOut == 0.0 && bOut == 0.0);
+        boolean settled = (pOut != null && bOut != null) &&
+                ((pOut == 1.0 && bOut == -1.0) ||
+                 (pOut == -1.0 && (bOut == 1.0 || bOut == 0.95)));
+
+        if (settled) {
+            cumulativeBet = cumulativeBet.add(BigDecimal.valueOf(amount));
+            betRounds++;
+        } else if (tie) {
+            refundEstimated(amount);
+        }
+        applyWinToEstimated(dA, dB);
+        journal("📊 " + tail(roundId) + " · A " + signed(dA) + " · B " + signed(dB)
+                + (tie ? " · HÒA" : ""));
+        pushUpdate();
+        if (targetBet > 0 && cumulativeBet.doubleValue() >= targetBet) {
+            requestStop("Đạt tổng cược mục tiêu.");
+        }
+    }
+
+    private static final class BetCall {
+        final boolean ok; final String detail;
+        BetCall(boolean ok, String detail) { this.ok = ok; this.detail = detail; }
+    }
+
+    private BetCall placeBet(String token, String roomId, String option, int stake) {
+        try {
+            JSONObject payload = new JSONObject()
+                    .put("roomId", roomId)
+                    .put("bets", new JSONArray().put(new JSONObject()
+                            .put("betOption", option)
+                            .put("stakes", new JSONArray().put(stake))));
+            Request req = new Request.Builder()
+                    .url(BASE_URL + "/table/api/bets/batch_create")
+                    .post(RequestBody.create(payload.toString(),
+                            MediaType.parse("application/json;charset=UTF-8")))
+                    .header("x-authentication-token", token)
+                    .header("x-client-id", "null")
+                    .header("game-identifier", GAME_CODE)
+                    .header("origin", GAME_ORIGIN)
+                    .header("referer", GAME_ORIGIN + "/")
+                    .build();
+            try (Response res = http.newCall(req).execute()) {
+                return new BetCall(res.code() == 200, "HTTP " + res.code());
+            }
+        } catch (Exception e) {
+            return new BetCall(false, e.getClass().getSimpleName());
+        }
+    }
+
+    // ─── helpers ────────────────────────────────────────────────
+    private static Map<String, Integer> parseRoomAmounts(String raw) {
+        Map<String, Integer> out = new HashMap<>();
+        if (raw == null) return out;
+        for (String line : raw.split("\\r?\\n")) {
+            line = line.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int idx = line.indexOf(':');
+            if (idx <= 0) continue;
+            try {
+                String rid = line.substring(0, idx).trim();
+                int amt = Integer.parseInt(line.substring(idx + 1).trim());
+                if (!rid.isEmpty() && amt > 0) out.put(rid, amt);
+            } catch (NumberFormatException ignored) {}
+        }
+        return out;
+    }
+
+    private boolean targetReached() {
+        return targetBet > 0 && cumulativeBet.doubleValue() >= targetBet;
+    }
+
+    private void requestStop(String reason) {
+        if (stopRequested) return;
+        journal("🛑 " + reason);
+        stop();
+    }
+
+    private boolean hasEnoughBalance(int amount) {
+        if (balACache < 0 || balBCache < 0) return true;
+        return balACache >= amount && balBCache >= amount;
+    }
+
+    private void deductEstimatedBalance(int amt) {
+        if (balACache >= 0) { balACache -= amt; balanceA = BigDecimal.valueOf(balACache); }
+        if (balBCache >= 0) { balBCache -= amt; balanceB = BigDecimal.valueOf(balBCache); }
+        pushUpdate();
+    }
+    private void refundEstimated(int amt) {
+        if (balACache >= 0) { balACache += amt; balanceA = BigDecimal.valueOf(balACache); }
+        if (balBCache >= 0) { balBCache += amt; balanceB = BigDecimal.valueOf(balBCache); }
+        pushUpdate();
+    }
+    private void applyWinToEstimated(BigDecimal dA, BigDecimal dB) {
+        if (balACache >= 0) { balACache += dA.doubleValue(); balanceA = BigDecimal.valueOf(balACache); }
+        if (balBCache >= 0) { balBCache += dB.doubleValue(); balanceB = BigDecimal.valueOf(balBCache); }
+    }
+
+    private static Double toPayout(JSONObject r, String key) {
+        if (r == null || !r.has(key)) return null;
+        try { return Double.parseDouble(r.optString(key, "")); }
+        catch (Exception e) { return null; }
+    }
+
+    private static long remainingMs(String iso) {
+        if (iso == null || iso.isEmpty()) return 999_000;
+        try {
+            java.time.Instant t = java.time.Instant.parse(
+                    iso.replace("Z", "+00:00").replace(" ", "T"));
+            return t.toEpochMilli() - System.currentTimeMillis();
+        } catch (Exception e) { return 999_000; }
+    }
+
+    private static String tail(String id) {
+        return id.length() > 6 ? id.substring(id.length() - 6) : id;
+    }
+    private static String shortRoom(String id) {
+        return id.length() > 12 ? id.substring(0, 12) : id;
+    }
+    private static String signed(BigDecimal v) {
+        return (v.signum() >= 0 ? "+" : "") + v.toPlainString();
+    }
+
+    // ─── Load rooms ─────────────────────────────────────────────
+    public void loadRooms(String token, Consumer<List<String>> onOk, Consumer<String> onErr) {
+        if (token == null || token.isEmpty()) { onErr.accept("Token rỗng."); return; }
+        loadingRooms = true;
+        pushUpdate();
+        new Thread(() -> {
+            try {
+                HttpUrl url = HttpUrl.parse(BASE_URL + "/table/api/rounds");
+                Request req = new Request.Builder().url(url)
+                        .header("game-identifier", GAME_CODE)
+                        .header("origin", GAME_ORIGIN)
+                        .header("referer", GAME_ORIGIN + "/")
+                        .header("x-client-id", "null")
+                        .header("x-authentication-token", token)
+                        .header("User-Agent", "Mozilla/5.0")
+                        .build();
+                try (Response res = http.newCall(req).execute()) {
+                    if (res.code() != 200 || res.body() == null) {
+                        main.post(() -> onErr.accept("HTTP " + res.code()));
+                        return;
+                    }
+                    String body = res.body().string();
+                    Set<String> found = new LinkedHashSet<>();
+                    JSONArray data = null;
+                    try {
+                        if (body.trim().startsWith("[")) data = new JSONArray(body);
+                        else data = new JSONObject(body).optJSONArray("rooms");
+                    } catch (Exception ignored) {}
+                    if (data != null) {
+                        for (int i = 0; i < data.length(); i++) {
+                            JSONObject it = data.optJSONObject(i);
+                            if (it == null) continue;
+                            String rid = it.optString("roomId", "");
+                            if (rid.isEmpty()) rid = it.optString("room_id", "");
+                            if (!rid.isEmpty()) found.add(rid);
+                        }
+                    }
+                    if (found.isEmpty()) {
+                        main.post(() -> onErr.accept("Không có room nào."));
+                        return;
+                    }
+                    List<String> list = new ArrayList<>(found);
+                    main.post(() -> onOk.accept(list));
                 }
             } catch (Exception e) {
-                mainHandler.post(() -> {
-                    loadingRooms = false;
-                    notifyUpdate();
-                    onError.accept("Lỗi: " + e.getMessage());
-                });
+                main.post(() -> onErr.accept(e.getMessage()));
             } finally {
-                if (conn != null) conn.disconnect();
+                loadingRooms = false;
+                pushUpdate();
             }
         }).start();
-    }
-
-    public void log(String message) {
-        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault());
-        String timeStr = sdf.format(new java.util.Date());
-        journal.add("[" + timeStr + "] " + message);
-        if (journal.size() > 200) {
-            journal.remove(0);
-        }
-    }
-
-    public void destroy() {
-        running = false;
-        if (balanceThread != null) {
-            balanceThread.interrupt();
-            balanceThread = null;
-        }
-        mainHandler.removeCallbacksAndMessages(null);
-    }
-
-    private void notifyUpdate() {
-        if (listener != null) {
-            mainHandler.post(listener::onUpdate);
-        }
     }
 }
