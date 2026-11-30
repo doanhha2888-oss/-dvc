@@ -60,23 +60,20 @@ public final class MainActivity extends Activity {
     private static final String[] TABS = {"Theo dõi", "Trình duyệt", "Cấu hình", "Nhật ký"};
     private static final String[] PROTOCOLS = {"http", "https", "socks5"};
 
-    // Danh sách các giao diện tự chọn (Themes)
     public static final String[] THEMES = {
-        "Theo hệ thống (Mặc định)",
-        "Cyber Dark (Xanh Đêm)",
-        "Clean Light (Sáng Thanh Lịch)",
-        "OLED Pitch Black (Đen Tuyệt Đối)",
-        "Emerald Forest (Xanh Ngọc)",
-        "Royal Violet (Tím Hoàng Gia)"
+            "Theo hệ thống (Mặc định)",
+            "Cyber Dark (Xanh Đêm)",
+            "Clean Light (Sáng Thanh Lịch)",
+            "OLED Pitch Black (Đen Tuyệt Đối)",
+            "Emerald Forest (Xanh Ngọc)",
+            "Royal Violet (Tím Hoàng Gia)"
     };
 
-    // Regex bắt room ID trong JSON body và URL (hỗ trợ cả ID dạng số và dạng mã hash hex 32 ký tự)
     private static final Pattern ROOM_IN_JSON = Pattern.compile(
             "(?i)\"(?:roomId|room_id|room_ids|roomIds|tableId|table_id|table_ids|tableIds|roomCode|room_code)\"\\s*:\\s*\"?([a-zA-Z0-9_-]{1,64})\"?");
     private static final Pattern ROOM_IN_URL = Pattern.compile(
             "(?i)[?&](?:room_ids?|roomids?|table_ids?|tableids?|room|table)(?:\\[\\]|%5B%5D)?=([a-zA-Z0-9_-]{1,64})(?=[&#]|$)");
 
-    // JS inject để hook fetch/XHR, đẩy body + headers về app
     private static final String CAPTURE_JS =
             "(function(){if(window.__rmHooked)return;window.__rmHooked=true;" +
             "function cap(u,m,h,b){try{if(window.RMNative&&window.RMNative.capture){" +
@@ -103,10 +100,17 @@ public final class MainActivity extends Activity {
     private int tab = 0, layout = 2, proxyProtocol = 0;
     private int selectedTheme = 0;
 
-    // Bảng màu giao diện (được gán động theo theme người dùng chọn)
     private int base, panel, ink, muted, border, blue, blueTint, violet, violetTint;
     private String tokenA = "", tokenB = "", roomText = "", playerId = "", lobbyId = "";
     private String proxyHost = "", proxyPort = "";
+
+    // ─── CẤU HÌNH ĐẶT CƯỢC ────────────────────────────────────
+    private int betAmount = 100;
+    private double targetBet = 0;
+    private double minBalance = 0;
+    private String roomAmounts = "";
+    // ───────────────────────────────────────────────────────────
+
     private boolean proxyBusy;
     private boolean detached;
     private boolean multiProfile, developerBuild;
@@ -116,11 +120,9 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         loadPreferences();
         applyThemePalette();
-
         monitor = new RoomConnection(this::updateMonitor);
         developerBuild = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         WebView.setWebContentsDebuggingEnabled(developerBuild);
-
         buildShell();
         showTab();
     }
@@ -134,6 +136,14 @@ public final class MainActivity extends Activity {
         playerId = sp.getString("playerId", "");
         lobbyId = sp.getString("lobbyId", "");
         layout = sp.getInt("layout", 2);
+        betAmount   = sp.getInt("betAmount", 100);
+        targetBet   = parseDouble(sp.getString("targetBet", "0"), 0);
+        minBalance  = parseDouble(sp.getString("minBalance", "0"), 0);
+        roomAmounts = sp.getString("roomAmounts", "");
+    }
+
+    private static double parseDouble(String s, double fallback) {
+        try { return Double.parseDouble(s.trim()); } catch (Exception e) { return fallback; }
     }
 
     private void savePreferences() {
@@ -146,70 +156,37 @@ public final class MainActivity extends Activity {
                 .putString("playerId", playerId)
                 .putString("lobbyId", lobbyId)
                 .putInt("layout", layout)
+                .putInt("betAmount", betAmount)
+                .putString("targetBet", String.valueOf(targetBet))
+                .putString("minBalance", String.valueOf(minBalance))
+                .putString("roomAmounts", roomAmounts)
                 .apply();
     }
 
     private void applyThemePalette() {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-
         switch (selectedTheme) {
-            case 1: // Cyber Dark
-                base = color("#0D131F");
-                panel = color("#151E30");
-                ink = color("#F1F5F9");
-                muted = color("#94A3B8");
-                border = color("#2D3748");
-                blue = color("#38BDF8");
-                blueTint = color("#1E293B");
-                violet = color("#C084FC");
-                violetTint = color("#2E1065");
-                break;
-            case 2: // Clean Light
-                base = color("#F8FAFC");
-                panel = color("#FFFFFF");
-                ink = color("#0F172A");
-                muted = color("#64748B");
-                border = color("#E2E8F0");
-                blue = color("#0284C7");
-                blueTint = color("#E0F2FE");
-                violet = color("#7C3AED");
-                violetTint = color("#EDE9FE");
-                break;
-            case 3: // OLED Black
-                base = color("#000000");
-                panel = color("#0D0D0D");
-                ink = color("#FFFFFF");
-                muted = color("#8E8E93");
-                border = color("#222222");
-                blue = color("#0A84FF");
-                blueTint = color("#1C1C1E");
-                violet = color("#BF5AF2");
-                violetTint = color("#2C153A");
-                break;
-            case 4: // Emerald Forest
-                base = color("#0B1C15");
-                panel = color("#112920");
-                ink = color("#ECFDF5");
-                muted = color("#86EFAC");
-                border = color("#1D4536");
-                blue = color("#10B981");
-                blueTint = color("#064E3B");
-                violet = color("#34D399");
-                violetTint = color("#065F46");
-                break;
-            case 5: // Royal Violet
-                base = color("#130D24");
-                panel = color("#1E1538");
-                ink = color("#FAF5FF");
-                muted = color("#D8B4FE");
-                border = color("#3B2D6B");
-                blue = color("#A855F7");
-                blueTint = color("#2E1854");
-                violet = color("#F472B6");
-                violetTint = color("#4C1135");
-                break;
-            case 0: // Theo hệ thống
+            case 1:
+                base=color("#0D131F"); panel=color("#151E30"); ink=color("#F1F5F9");
+                muted=color("#94A3B8"); border=color("#2D3748"); blue=color("#38BDF8");
+                blueTint=color("#1E293B"); violet=color("#C084FC"); violetTint=color("#2E1065"); break;
+            case 2:
+                base=color("#F8FAFC"); panel=color("#FFFFFF"); ink=color("#0F172A");
+                muted=color("#64748B"); border=color("#E2E8F0"); blue=color("#0284C7");
+                blueTint=color("#E0F2FE"); violet=color("#7C3AED"); violetTint=color("#EDE9FE"); break;
+            case 3:
+                base=color("#000000"); panel=color("#0D0D0D"); ink=color("#FFFFFF");
+                muted=color("#8E8E93"); border=color("#222222"); blue=color("#0A84FF");
+                blueTint=color("#1C1C1E"); violet=color("#BF5AF2"); violetTint=color("#2C153A"); break;
+            case 4:
+                base=color("#0B1C15"); panel=color("#112920"); ink=color("#ECFDF5");
+                muted=color("#86EFAC"); border=color("#1D4536"); blue=color("#10B981");
+                blueTint=color("#064E3B"); violet=color("#34D399"); violetTint=color("#065F46"); break;
+            case 5:
+                base=color("#130D24"); panel=color("#1E1538"); ink=color("#FAF5FF");
+                muted=color("#D8B4FE"); border=color("#3B2D6B"); blue=color("#A855F7");
+                blueTint=color("#2E1854"); violet=color("#F472B6"); violetTint=color("#4C1135"); break;
             default:
                 base = color(dark ? "#101727" : "#F0F4FA");
                 panel = color(dark ? "#19243A" : "#FFFFFF");
@@ -228,7 +205,6 @@ public final class MainActivity extends Activity {
         selectedTheme = newThemeIndex;
         savePreferences();
         applyThemePalette();
-        // Cập nhật lại màu sắc trên UI
         if (rootLayout != null) rootLayout.setBackgroundColor(base);
         if (toolbar != null) toolbar.setBackgroundColor(selectedTheme == 3 ? color("#0A0A0A") : color("#111F37"));
         if (navigation != null) navigation.setBackgroundColor(panel);
@@ -259,21 +235,17 @@ public final class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        if (selectedTheme == 0) {
-            applyThemePalette();
-        }
+        if (selectedTheme == 0) applyThemePalette();
         showTab();
     }
 
     private void buildShell() {
         rootLayout = column();
         rootLayout.setBackgroundColor(base);
-
         toolbar = row();
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setPadding(dp(14), dp(8), dp(11), dp(8));
         toolbar.setBackgroundColor(selectedTheme == 3 ? color("#0A0A0A") : color("#111F37"));
-
         LinearLayout title = column();
         title.addView(text("Room Monitor", 17, Color.WHITE, true));
         sessionStatus = text("Sẵn sàng", 12, color("#C2D1EA"), false);
@@ -282,7 +254,6 @@ public final class MainActivity extends Activity {
         runButton = button("Bắt đầu", color("#C1DBFF"), color("#173453"), this::toggleMonitor);
         toolbar.addView(runButton);
         rootLayout.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
-
         body = column();
         rootLayout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         navigation = row();
@@ -296,19 +267,12 @@ public final class MainActivity extends Activity {
         boolean expanded = tab == 1 && expandedBrowser != null;
         toolbar.setVisibility(expanded ? View.GONE : View.VISIBLE);
         navigation.setVisibility(expanded ? View.GONE : View.VISIBLE);
-        if (expanded) {
-            body.removeAllViews();
-            buildExpandedBrowser();
-            return;
-        }
+        if (expanded) { body.removeAllViews(); buildExpandedBrowser(); return; }
         navigation.removeAllViews();
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             Button item = button(TABS[i], i == tab ? blueTint : panel, i == tab ? blue : muted, () -> {
-                if (tab != index) {
-                    tab = index;
-                    showTab();
-                }
+                if (tab != index) { tab = index; showTab(); }
             });
             item.setTextSize(12);
             item.setPadding(dp(1), 0, dp(1), 0);
@@ -325,18 +289,22 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleMonitor() {
-        if (monitor.running) {
-            monitor.stop();
-            return;
-        }
+        if (monitor.running) { monitor.stop(); return; }
         Set<String> rooms = RoomConnection.parseRooms(roomText);
         if (!RoomConnection.validToken(tokenA) || !RoomConnection.validToken(tokenB) || rooms.isEmpty()) {
             message("Cần Token A, Token B và danh sách phòng trong Cấu hình.");
-            tab = 2;
-            showTab();
-            return;
+            tab = 2; showTab(); return;
         }
-        monitor.start(tokenA, tokenB, rooms, playerId, lobbyId);
+        if (betAmount < 1) {
+            message("Tiền cược mặc định phải ≥ 1.");
+            tab = 2; showTab(); return;
+        }
+        if (targetBet < 0 || minBalance < 0) {
+            message("Tổng cược mục tiêu và ngưỡng số dư không được âm.");
+            tab = 2; showTab(); return;
+        }
+        monitor.start(tokenA, tokenB, rooms, playerId, lobbyId,
+                betAmount, targetBet, minBalance, roomAmounts);
     }
 
     private void updateMonitor() {
@@ -381,6 +349,32 @@ public final class MainActivity extends Activity {
         addWeighted(accounts, account("B", monitor.balanceB, violet, violetTint), 8);
         gap(sections, accounts, 6);
 
+        // ─── THỐNG KÊ ĐẶT CƯỢC ─────────────────────────────────
+        LinearLayout bets = card();
+        bets.addView(text("Đặt cược", 16, ink, true));
+        LinearLayout betRow1 = row();
+        addWeighted(betRow1, betStat("Tổng ván cược",
+                String.valueOf(monitor.betRounds)), 0);
+        addWeighted(betRow1, betStat("Tổng tiền cược",
+                money.format(monitor.cumulativeBet)), 8);
+        gap(bets, betRow1, 6);
+        LinearLayout betRow2 = row();
+        addWeighted(betRow2, betStat("PnL A", signedMoney(monitor.pnlA),
+                monitor.pnlA.signum() > 0 ? color("#3FB950")
+                        : monitor.pnlA.signum() < 0 ? color("#F85149") : ink), 0);
+        addWeighted(betRow2, betStat("PnL B", signedMoney(monitor.pnlB),
+                monitor.pnlB.signum() > 0 ? color("#3FB950")
+                        : monitor.pnlB.signum() < 0 ? color("#F85149") : ink), 8);
+        gap(bets, betRow2, 6);
+        if (targetBet > 0) {
+            double pct = monitor.cumulativeBet.doubleValue() / targetBet * 100d;
+            gap(bets, text(
+                    "Mục tiêu: " + money.format(targetBet)
+                            + " · Đã đạt: " + String.format(new Locale("vi","VN"), "%.1f%%", pct),
+                    12, muted, false), 6);
+        }
+        gap(sections, bets, 11);
+
         LinearLayout results = card();
         results.addView(text("Kết quả các ván", 16, ink, true));
         int[] colors = {color("#5789E9"), color("#9870CB"), color("#319987"), color("#8294AD")};
@@ -406,12 +400,29 @@ public final class MainActivity extends Activity {
             TextView label = text("●  " + RoomConnection.outcomeLabel(i), 14, ink, false);
             row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
             TextView result = text(monitor.counts[i] + "   ·   "
-                    + String.format(new Locale("vi", "VN"), "%.1f%%", total == 0 ? 0 : 100d * monitor.counts[i] / total),
+                    + String.format(new Locale("vi", "VN"), "%.1f%%",
+                    total == 0 ? 0 : 100d * monitor.counts[i] / total),
                     14, muted, false);
             row.addView(result);
             gap(results, row, 4);
         }
         gap(sections, results, 11);
+    }
+
+    private LinearLayout betStat(String caption, String value) {
+        return betStat(caption, value, ink);
+    }
+    private LinearLayout betStat(String caption, String value, int tone) {
+        LinearLayout box = column();
+        box.setPadding(dp(9), dp(7), dp(9), dp(8));
+        box.setBackground(shape(base, 9, border));
+        box.addView(text(caption, 11, muted, true));
+        gap(box, text(value, 14, tone, true), 3);
+        return box;
+    }
+    private String signedMoney(BigDecimal v) {
+        if (v == null) return "0 đ";
+        return (v.signum() >= 0 ? "+" : "") + money.format(v);
     }
 
     private LinearLayout account(String name, BigDecimal amount, int accent, int fill) {
@@ -430,22 +441,55 @@ public final class MainActivity extends Activity {
         LinearLayout sections = scrollSection(0);
         sections.addView(title("Cấu hình"));
 
-        // Mục: Tự chọn giao diện (Theme Selector)
+        // Theme
         LinearLayout themeCard = card();
         themeCard.addView(text("Giao diện ứng dụng", 14, ink, true));
         gap(themeCard, text("Tự chọn màu sắc và phong cách hiển thị:", 12, muted, false), 2);
-        Button themeBtn = button("Đổi giao diện · " + THEMES[selectedTheme], blueTint, blue, this::showThemeDialog);
-        gap(themeCard, themeBtn, 8);
+        gap(themeCard, button("Đổi giao diện · " + THEMES[selectedTheme], blueTint, blue,
+                this::showThemeDialog), 8);
         gap(sections, themeCard, 9);
 
-        // Mục: Tài khoản
+        // Accounts
         LinearLayout accounts = card();
         accounts.addView(text("Xác thực tài khoản", 14, ink, true));
         addInput(accounts, "Token A", tokenA, true, false, value -> tokenA = value.trim());
         addInput(accounts, "Token B", tokenB, true, false, value -> tokenB = value.trim());
         gap(sections, accounts, 9);
 
-        // Mục: Phòng
+        // ─── CẤU HÌNH ĐẶT CƯỢC ─────────────────────────────────
+        LinearLayout betting = card();
+        betting.addView(text("Cấu hình đặt cược", 14, ink, true));
+        betting.addView(text(
+                "A cược PLAYER · B cược BANKER · Cùng một mức cược mỗi ván.",
+                12, muted, false));
+
+        addInput(betting, "💰 Tiền cược mặc định (đ)",
+                String.valueOf(betAmount), false, false, value -> {
+                    try { betAmount = Math.max(1, Integer.parseInt(value.trim())); }
+                    catch (NumberFormatException ignored) {}
+                });
+
+        addInput(betting, "🎯 Dừng khi tổng cược đạt (đ · 0 = không giới hạn)",
+                String.valueOf((long) targetBet), false, false, value -> {
+                    try { targetBet = Math.max(0, Double.parseDouble(value.trim())); }
+                    catch (NumberFormatException ignored) {}
+                });
+
+        addInput(betting, "⚠️ Ngưỡng số dư tối thiểu (đ · 0 = bỏ qua)",
+                String.valueOf((long) minBalance), false, false, value -> {
+                    try { minBalance = Math.max(0, Double.parseDouble(value.trim())); }
+                    catch (NumberFormatException ignored) {}
+                });
+
+        EditText amountsInput = addInput(betting,
+                "Amount riêng từng room (room_id:amount · mỗi dòng 1)",
+                roomAmounts, false, true, value -> roomAmounts = value);
+        amountsInput.setHint("fd6bd2fe8bbd...:200\n03f0a164950a...:500");
+
+        gap(sections, betting, 9);
+        // ───────────────────────────────────────────────────────
+
+        // Rooms
         LinearLayout rooms = card();
         rooms.addView(text("Danh sách phòng theo dõi", 14, ink, true));
         roomsInput = addInput(rooms, "Room ID", roomText, false, true, value -> roomText = value);
@@ -487,25 +531,20 @@ public final class MainActivity extends Activity {
         LinearLayout sections = scrollSection(position);
         sections.addView(title("Nhật ký"));
         LinearLayout entries = card();
-        if (monitor.journal.isEmpty()) entries.addView(text("Chưa có sự kiện trong phiên.", 14, muted, false));
-        for (String event : monitor.journal) gap(entries, text(event, 13, ink, false), 5);
+        if (monitor.journal.isEmpty())
+            entries.addView(text("Chưa có sự kiện trong phiên.", 14, muted, false));
+        for (String event : monitor.journal)
+            gap(entries, text(event, 13, ink, false), 5);
         gap(sections, entries, 9);
     }
 
     @Override @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (expandedBrowser != null && tab == 1) {
-            closeExpandedBrowser();
-            return;
-        }
+        if (expandedBrowser != null && tab == 1) { closeExpandedBrowser(); return; }
         super.onBackPressed();
     }
 
-    private void closeExpandedBrowser() {
-        expandedBrowser = null;
-        showTab();
-    }
-
+    private void closeExpandedBrowser() { expandedBrowser = null; showTab(); }
     private void expandBrowser(Browser browser) {
         if (browser.web == null) return;
         expandedBrowser = browser;
@@ -514,10 +553,7 @@ public final class MainActivity extends Activity {
 
     private void buildExpandedBrowser() {
         Browser browser = expandedBrowser;
-        if (browser.web == null) {
-            closeExpandedBrowser();
-            return;
-        }
+        if (browser.web == null) { closeExpandedBrowser(); return; }
         LinearLayout bar = row();
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(5), 0, dp(5), 0);
@@ -556,7 +592,8 @@ public final class MainActivity extends Activity {
                 message("Đã gán token cho " + target);
             }), 0);
             addWeighted(actions, button("Sao chép", panel, blue, () -> {
-                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("token", browser.capturedToken));
                 message("Đã sao chép.");
             }), 6);
@@ -664,7 +701,8 @@ public final class MainActivity extends Activity {
                     }), i == 0 ? 0 : 5);
         }
         gap(section, choice, 6);
-        boolean horizontal = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        boolean horizontal = getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout panes = horizontal ? row() : column();
         if (layout != 1) addPane(panes, browserPane(browsers[0], blue, blueTint), horizontal, 0);
         if (layout != 0) addPane(panes, browserPane(browsers[1], violet, violetTint), horizontal, layout == 2 ? 7 : 0);
@@ -699,7 +737,8 @@ public final class MainActivity extends Activity {
         header.addView(expand, new LinearLayout.LayoutParams(dp(44), dp(44)));
         pane.addView(header);
         if (!multiProfile && browser == browsers[1]) {
-            TextView warning = text("Cập nhật Android System WebView để mở Web 2 với cookie riêng.", 13, muted, false);
+            TextView warning = text("Cập nhật Android System WebView để mở Web 2 với cookie riêng.",
+                    13, muted, false);
             warning.setPadding(dp(8), dp(7), dp(8), dp(5));
             pane.addView(warning);
             return pane;
@@ -745,15 +784,16 @@ public final class MainActivity extends Activity {
                 .setNeutralButton("Mặc định", (d, which) -> browser.applyAgent(""))
                 .setPositiveButton("Áp dụng", null)
                 .create();
-        dialog.setOnShowListener(unused -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String value = input.getText().toString().trim();
-            if (value.length() > 512 || !value.chars().allMatch(c -> c >= 32 && c <= 126)) {
-                input.setError("Tối đa 512 ký tự ASCII có thể in.");
-                return;
-            }
-            browser.applyAgent(value);
-            dialog.dismiss();
-        }));
+        dialog.setOnShowListener(unused -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String value = input.getText().toString().trim();
+                    if (value.length() > 512 || !value.chars().allMatch(c -> c >= 32 && c <= 126)) {
+                        input.setError("Tối đa 512 ký tự ASCII có thể in.");
+                        return;
+                    }
+                    browser.applyAgent(value);
+                    dialog.dismiss();
+                }));
         dialog.show();
     }
 
@@ -778,7 +818,8 @@ public final class MainActivity extends Activity {
                 .setNeutralButton("Tắt proxy", (dialog, which) -> updateProxy("", "", 0))
                 .setPositiveButton("Áp dụng", (dialog, which) -> {
                     int kind = form.getTag() instanceof Integer ? (Integer) form.getTag() : proxyProtocol;
-                    updateProxy(hostField.getText().toString().trim(), portField.getText().toString().trim(), kind);
+                    updateProxy(hostField.getText().toString().trim(),
+                            portField.getText().toString().trim(), kind);
                 }).show();
     }
 
@@ -809,8 +850,8 @@ public final class MainActivity extends Activity {
         try {
             if (host.isEmpty()) ProxyController.getInstance().clearProxyOverride(ui, done);
             else {
-                ProxyConfig config = new ProxyConfig.Builder().addProxyRule(PROTOCOLS[protocol]
-                        + "://" + host + ":" + port).build();
+                ProxyConfig config = new ProxyConfig.Builder()
+                        .addProxyRule(PROTOCOLS[protocol] + "://" + host + ":" + port).build();
                 ProxyController.getInstance().setProxyOverride(config, ui, done);
             }
         } catch (RuntimeException failure) {
@@ -839,7 +880,8 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void recordNetwork(Browser browser, String url, String method, String headersJson, String body) {
+    private void recordNetwork(Browser browser, String url, String method,
+                               String headersJson, String body) {
         if (browser == null) return;
         if (url == null) url = "";
         if (method == null) method = "";
@@ -932,16 +974,20 @@ public final class MainActivity extends Activity {
                         if (debugStatus.startsWith("Đang tải trang")) markPage("Đã tải trang", Uri.parse(url));
                         view.evaluateJavascript(CAPTURE_JS, null);
                     }
-                    @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-                        if (request.isForMainFrame()) markPage("HTTP " + response.getStatusCode(), request.getUrl());
+                    @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                              WebResourceResponse response) {
+                        if (request.isForMainFrame())
+                            markPage("HTTP " + response.getStatusCode(), request.getUrl());
                     }
-                    @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                                                          WebResourceError error) {
                         if (request.isForMainFrame()) {
                             markPage("Không tải được trang", request.getUrl());
                             message(name + " · Không tải được trang.");
                         }
                     }
-                    @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    @Override public WebResourceResponse shouldInterceptRequest(WebView view,
+                                                                                  WebResourceRequest request) {
                         try {
                             Map<String, String> headers = request.getRequestHeaders();
                             String token = null, game = null;
@@ -983,7 +1029,8 @@ public final class MainActivity extends Activity {
             String value = address.trim();
             try {
                 URI uri = new URI(value.contains("://") ? value : "https://" + value);
-                if (uri.getRawUserInfo() != null || !allowed(Uri.parse(uri.toString()))) throw new IllegalArgumentException();
+                if (uri.getRawUserInfo() != null || !allowed(Uri.parse(uri.toString())))
+                    throw new IllegalArgumentException();
                 web.loadUrl(uri.toString());
             } catch (Exception failure) {
                 message("Nhập địa chỉ HTTPS hợp lệ.");
@@ -1033,8 +1080,10 @@ public final class MainActivity extends Activity {
         input.setPadding(dp(7), dp(3), dp(7), dp(3));
         input.setBackgroundTintList(ColorStateList.valueOf(border));
         input.setHint(hint);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD
-                : multiple ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : multiple ? InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         if (multiple) input.setMinLines(2);
         else input.setSingleLine(true);
         input.setText(value);
@@ -1045,11 +1094,11 @@ public final class MainActivity extends Activity {
 
     private static void observe(EditText input, Consumer<String> onChange) {
         input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
-                onChange.accept(text.toString());
+            @Override public void beforeTextChanged(CharSequence t, int s, int c, int a) {}
+            @Override public void onTextChanged(CharSequence t, int s, int b, int c) {
+                onChange.accept(t.toString());
             }
-            @Override public void afterTextChanged(Editable text) {}
+            @Override public void afterTextChanged(Editable t) {}
         });
     }
 
@@ -1145,6 +1194,7 @@ public final class MainActivity extends Activity {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     private void message(String text) {
-        if (!detached && !isFinishing()) android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show();
+        if (!detached && !isFinishing())
+            android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show();
     }
 }
