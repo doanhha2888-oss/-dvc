@@ -28,6 +28,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.HttpAuthHandler; // THÊM IMPORT NÀY
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -119,7 +120,9 @@ public final class MainActivity extends Activity {
 
     private int base, panel, ink, muted, border, blue, blueTint, violet, violetTint;
     private String tokenA = "", tokenB = "", roomText = "", playerId = "", lobbyId = "";
-    private String proxyHost = "", proxyPort = "";
+    
+    // THÊM BIẾN PROXY USER/PASS
+    private String proxyHost = "", proxyPort = "", proxyUser = "", proxyPass = "";
 
     private int betAmount = 100;
     private double targetBet = 0;
@@ -192,6 +195,10 @@ public final class MainActivity extends Activity {
         targetBet   = parseDouble(sp.getString("targetBet", "0"), 0);
         minBalance  = parseDouble(sp.getString("minBalance", "0"), 0);
         roomAmounts = sp.getString("roomAmounts", "");
+        
+        // LƯU PROXY USER/PASS
+        proxyUser   = sp.getString("proxyUser", "");
+        proxyPass   = sp.getString("proxyPass", "");
     }
 
     private static double parseDouble(String s, double fallback) {
@@ -212,6 +219,9 @@ public final class MainActivity extends Activity {
                 .putString("targetBet", String.valueOf(targetBet))
                 .putString("minBalance", String.valueOf(minBalance))
                 .putString("roomAmounts", roomAmounts)
+                // LƯU PROXY USER/PASS
+                .putString("proxyUser", proxyUser)
+                .putString("proxyPass", proxyPass)
                 .apply();
     }
 
@@ -747,9 +757,17 @@ public final class MainActivity extends Activity {
             toolRow.addView(button("DevTools", panel, blue, () -> showWebDebug(browsers[layout == 1 ? 1 : 0])));
         }
         section.addView(toolRow, new LinearLayout.LayoutParams(-1, -2));
-        Button proxy = button(proxyBusy ? "Đang áp dụng proxy…" : proxyHost.isEmpty() ? "Proxy chung · Tắt" : "Proxy chung · " + proxyHost + ":" + proxyPort, panel, blue, this::editProxy);
+        
+        // Hiển thị thông tin proxy trên nút bấm
+        String proxyLabel = "Proxy chung · Tắt";
+        if (!proxyHost.isEmpty()) {
+            proxyLabel = "Proxy chung · " + proxyHost + ":" + proxyPort;
+            if (!proxyUser.isEmpty()) proxyLabel += " (Auth)";
+        }
+        Button proxy = button(proxyBusy ? "Đang áp dụng proxy…" : proxyLabel, panel, blue, this::editProxy);
         proxy.setEnabled(!proxyBusy);
         gap(section, proxy, 6);
+        
         LinearLayout choice = row();
         String[] labels = {"Web 1", "Web 2", "Cả hai"};
         for (int i = 0; i < labels.length; i++) {
@@ -869,24 +887,37 @@ public final class MainActivity extends Activity {
         }
         LinearLayout form = column();
         form.setPadding(dp(18), dp(4), dp(18), dp(4));
+        
         EditText hostField = field("Máy chủ hoặc IP", proxyHost, false, false);
         EditText portField = field("Cổng", proxyPort, false, false);
         portField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        
+        // THÊM 2 Ô NHẬP USER VÀ PASS
+        EditText userField = field("Tài khoản Proxy (nếu có)", proxyUser, false, false);
+        EditText passField = field("Mật khẩu Proxy (nếu có)", proxyPass, true, false);
+        
         form.addView(hostField);
         form.addView(portField);
+        form.addView(userField);
+        form.addView(passField);
+        
         new AlertDialog.Builder(this)
                 .setTitle("Proxy chung cho Web 1 và Web 2")
                 .setSingleChoiceItems(new String[]{"HTTP CONNECT", "HTTPS CONNECT", "SOCKS5"}, proxyProtocol, (dialog, which) -> form.setTag(which))
                 .setView(form)
                 .setNegativeButton("Hủy", null)
-                .setNeutralButton("Tắt proxy", (dialog, which) -> updateProxy("", "", 0))
+                .setNeutralButton("Tắt proxy", (dialog, which) -> updateProxy("", "", 0, "", ""))
                 .setPositiveButton("Áp dụng", (dialog, which) -> {
                     int kind = form.getTag() instanceof Integer ? (Integer) form.getTag() : proxyProtocol;
-                    updateProxy(hostField.getText().toString().trim(), portField.getText().toString().trim(), kind);
+                    updateProxy(hostField.getText().toString().trim(), 
+                                portField.getText().toString().trim(), 
+                                kind,
+                                userField.getText().toString().trim(),
+                                passField.getText().toString().trim());
                 }).show();
     }
 
-    private void updateProxy(String host, String port, int protocol) {
+    private void updateProxy(String host, String port, int protocol, String user, String pass) {
         if (!host.isEmpty() || !port.isEmpty()) {
             try {
                 if (host.isEmpty() || !host.matches("([A-Za-z0-9.\\-]+|\\[[0-9a-fA-F:]+\\])") || Integer.parseInt(port) < 1 || Integer.parseInt(port) > 65535) {
@@ -906,7 +937,10 @@ public final class MainActivity extends Activity {
             proxyHost = host;
             proxyPort = port;
             proxyProtocol = protocol;
+            proxyUser = user;
+            proxyPass = pass;
             proxyBusy = false;
+            savePreferences(); // Lưu lại cấu hình proxy
             if (tab == 1) showTab();
         };
         try {
@@ -1043,6 +1077,18 @@ public final class MainActivity extends Activity {
                             message(name + " · Không tải được trang.");
                         }
                     }
+                    
+                    // XỬ LÝ XÁC THỰC PROXY TẠI ĐÂY
+                    @Override
+                    public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {
+                        if (!proxyUser.isEmpty() && !proxyPass.isEmpty()) {
+                            // Nếu đã cài User/Pass trong cấu hình, tự động điền
+                            handler.proceed(proxyUser, proxyPass);
+                        } else {
+                            super.onReceivedHttpAuthRequest(view, handler, host, realm);
+                        }
+                    }
+
                     @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         try {
                             Map<String, String> headers = request.getRequestHeaders();
