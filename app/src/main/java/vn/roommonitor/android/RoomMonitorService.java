@@ -11,11 +11,13 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
 import java.text.NumberFormat;
 import java.util.Locale;
+import java.util.Set;
 
 public class RoomMonitorService extends Service {
     public static final String CHANNEL_ID = "room_monitor_bg";
@@ -25,12 +27,19 @@ public class RoomMonitorService extends Service {
     private final IBinder binder = new LocalBinder();
     private RoomConnection monitor;
     private volatile Runnable activityListener;
-    private volatile String notifTitle = "Room Monitor";
+    private volatile String notifTitle = "Doanh Hà";
     private volatile String notifText = "Đang khởi động…";
 
     private Handler handler;
     private long lastNotifUpdate = 0L;
     private final NumberFormat moneyFmt = NumberFormat.getCurrencyInstance(new Locale("vi", "VN"));
+
+    // Cấu hình lưu trữ để tự phục hồi
+    private String lastTokenA, lastTokenB, lastPlayerId, lastLobbyId, lastRoomAmounts;
+    private Set<String> lastRooms;
+    private int lastBetAmount;
+    private double lastTargetBet, lastMinBalance;
+    private boolean userStopped = false; 
 
     public class LocalBinder extends Binder {
         public RoomMonitorService getService() { return RoomMonitorService.this; }
@@ -46,12 +55,80 @@ public class RoomMonitorService extends Service {
             if (listener != null) listener.run();
             updateNotificationThrottled();
         });
+
+        handler.post(recoveryRunnable);
+    }
+
+    // LOGIC TỰ ĐỘNG PHỤC HỒI
+    private final Runnable recoveryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (monitor != null && !userStopped && !monitor.running) {
+                String status = monitor.status;
+                
+                if (status != null && (status.contains("mục tiêu") || status.contains("Đạt tổng cược"))) {
+                    userStopped = true; 
+                    return;
+                }
+
+                boolean isLowBalanceStop = (status != null && 
+                    (status.contains("Số dư") || status.contains("ngưỡng") || status.contains("thấp") || status.contains("hết tiền")));
+
+                if (isLowBalanceStop && monitor.balanceA != null && monitor.balanceB != null) {
+                    double balA = monitor.balanceA.doubleValue();
+                    double balB = monitor.balanceB.doubleValue();
+
+                    if (balA >= lastMinBalance && balB >= lastMinBalance) {
+                        Log.d("RoomMonitorService", "Số dư đã hồi phục, tự động tiếp tục cược!");
+                        
+                        monitor.start(lastTokenA, lastTokenB, lastRooms, lastPlayerId, lastLobbyId,
+                                lastBetAmount, lastTargetBet, lastMinBalance, lastRoomAmounts);
+                        
+                        if (activityListener != null) {
+                            handler.post(() -> {
+                                if (monitorServiceListener != null) monitorServiceListener.onAutoRestart();
+                            });
+                        }
+                    }
+                }
+            }
+            handler.postDelayed(this, 5000);
+        }
+    };
+
+    public interface ServiceListener {
+        void onAutoRestart();
+    }
+    private ServiceListener monitorServiceListener;
+    public void setServiceListener(ServiceListener listener) {
+        this.monitorServiceListener = listener;
+    }
+
+    public void startMonitor(String tokenA, String tokenB, Set<String> rooms, String playerId, String lobbyId,
+                             int betAmount, double targetBet, double minBalance, String roomAmounts) {
+        this.lastTokenA = tokenA;
+        this.lastTokenB = tokenB;
+        this.lastRooms = rooms;
+        this.lastPlayerId = playerId;
+        this.lastLobbyId = lobbyId;
+        this.lastBetAmount = betAmount;
+        this.lastTargetBet = targetBet;
+        this.lastMinBalance = minBalance;
+        this.lastRoomAmounts = roomAmounts;
+        
+        this.userStopped = false; 
+        monitor.start(tokenA, tokenB, rooms, playerId, lobbyId, betAmount, targetBet, minBalance, roomAmounts);
+    }
+
+    public void stopMonitor() {
+        this.userStopped = true;
+        monitor.stop();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            if (monitor != null) monitor.stop();
+            stopMonitor();
             stopForegroundCompat();
             stopSelf();
             return START_NOT_STICKY;
@@ -65,6 +142,9 @@ public class RoomMonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        if (handler != null) {
+            handler.removeCallbacks(recoveryRunnable);
+        }
         if (monitor != null) {
             monitor.destroy();
             monitor = null;
@@ -78,7 +158,6 @@ public class RoomMonitorService extends Service {
     public void setActivityListener(Runnable listener) { this.activityListener = listener; }
     public void refreshNotification() { updateNotificationThrottled(); }
 
-    // Xử lý giới hạn 6 tiếng của Android 15
     public void onTimeout(int startId, int fgsType) {
         if (monitor != null) monitor.stop();
         stopForegroundCompat();
@@ -95,18 +174,14 @@ public class RoomMonitorService extends Service {
         final StringBuilder body = new StringBuilder();
 
         if (monitor.running) {
-            title = "Đang theo dõi phòng";
+            title = "Doanh Hà (Đang chạy)";
             if (monitor.balanceA != null) body.append("A: ").append(moneyFmt.format(monitor.balanceA));
             if (monitor.balanceB != null) {
                 if (body.length() > 0) body.append(" · ");
                 body.append("B: ").append(moneyFmt.format(monitor.balanceB));
             }
-            if (monitor.betRounds > 0) {
-                if (body.length() > 0) body.append(" · ");
-                body.append(monitor.betRounds).append(" ván");
-            }
         } else {
-            title = "Sẵn sàng";
+            title = "Doanh Hà (Sẵn sàng)";
             body.append("Nhấn mở app để cấu hình.");
         }
         if (body.length() == 0) body.append("Chưa có dữ liệu");
@@ -142,7 +217,7 @@ public class RoomMonitorService extends Service {
 
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Theo dõi phòng", NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Doanh Hà", NotificationManager.IMPORTANCE_LOW);
             ch.setShowBadge(false);
             getSystemService(NotificationManager.class).createNotificationChannel(ch);
         }
