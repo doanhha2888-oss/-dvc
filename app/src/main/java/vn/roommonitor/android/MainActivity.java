@@ -113,7 +113,7 @@ public final class MainActivity extends Activity {
     private Button runButton, fetchRooms;
     private EditText roomsInput;
     private int tab = 0, layout = 2, proxyProtocol = 0;
-    private int selectedTheme = 0;
+    private int selectedTheme = 1;
 
     private int base, panel, ink, muted, border, blue, blueTint, violet, violetTint;
     private String tokenA = "", tokenB = "", roomText = "", playerId = "", lobbyId = "";
@@ -126,6 +126,9 @@ public final class MainActivity extends Activity {
     private String roomAmounts = "";
     // ───────────────────────────────────────────────────────────
 
+    private boolean wasRunning, activityVisible, manualStop;
+    private static final String STOP_CHANNEL = "room_monitor_stopped";
+    private static final int STOP_NOTIFICATION = 7401;
     private boolean proxyBusy;
     private boolean detached;
     private boolean multiProfile, developerBuild;
@@ -137,6 +140,7 @@ public final class MainActivity extends Activity {
             if (detached) return;
             monitorService = ((RoomMonitorService.LocalBinder) service).getService();
             monitor = monitorService.getMonitor();
+            wasRunning = monitor.running;
             monitorService.setActivityListener(MainActivity.this::updateMonitor);
             monitor.setVisible(true);
             sessionStatus.setText(monitor.status);
@@ -170,7 +174,7 @@ public final class MainActivity extends Activity {
 
     private void loadPreferences() {
         SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
-        selectedTheme = sp.getInt(PREF_THEME, 0);
+        selectedTheme = sp.getInt(PREF_THEME, 1);
         tokenA = sp.getString("tokenA", "");
         tokenB = sp.getString("tokenB", "");
         roomText = sp.getString("roomText", "");
@@ -242,6 +246,18 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void styleSystemBars() {
+        getWindow().setStatusBarColor(color("#111F37"));
+        getWindow().setNavigationBarColor(panel);
+        if (Build.VERSION.SDK_INT >= 26) {
+            int flags = getWindow().getDecorView().getSystemUiVisibility();
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Color.red(panel) > 180) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
     private void changeTheme(int newThemeIndex) {
         selectedTheme = newThemeIndex;
         savePreferences();
@@ -249,17 +265,20 @@ public final class MainActivity extends Activity {
         if (rootLayout != null) rootLayout.setBackgroundColor(base);
         if (toolbar != null) toolbar.setBackgroundColor(selectedTheme == 3 ? color("#0A0A0A") : color("#111F37"));
         if (navigation != null) navigation.setBackgroundColor(panel);
+        styleSystemBars();
         showTab();
         message("Đã chuyển sang giao diện: " + THEMES[selectedTheme]);
     }
 
     @Override protected void onStart() {
         super.onStart();
+        activityVisible = true;
         if (monitor != null) monitor.setVisible(true);
         for (Browser browser : browsers) if (browser.web != null) browser.web.onResume();
     }
 
     @Override protected void onStop() {
+        activityVisible = false;
         if (monitor != null) monitor.setVisible(false);
         for (Browser browser : browsers) if (browser.web != null) browser.web.onPause();
         savePreferences();
@@ -290,10 +309,10 @@ public final class MainActivity extends Activity {
         rootLayout.setBackgroundColor(base);
         toolbar = row();
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(14), dp(8), dp(11), dp(8));
+        toolbar.setPadding(dp(18), dp(13), dp(16), dp(13));
         toolbar.setBackgroundColor(selectedTheme == 3 ? color("#0A0A0A") : color("#111F37"));
         LinearLayout title = column();
-        title.addView(text("Room Monitor", 17, Color.WHITE, true));
+        title.addView(text("ROOM MONITOR", 20, Color.WHITE, true));
         sessionStatus = text("Sẵn sàng", 12, color("#C2D1EA"), false);
         title.addView(sessionStatus);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -303,10 +322,11 @@ public final class MainActivity extends Activity {
         body = column();
         rootLayout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         navigation = row();
-        navigation.setPadding(dp(4), dp(4), dp(4), dp(4));
+        navigation.setPadding(dp(8), dp(8), dp(8), dp(10));
         navigation.setBackgroundColor(panel);
         rootLayout.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
         setContentView(rootLayout);
+        styleSystemBars();
     }
 
     private void showTab() {
@@ -319,13 +339,18 @@ public final class MainActivity extends Activity {
         navigation.removeAllViews();
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
-            Button item = button(TABS[i], i == tab ? blueTint : panel, i == tab ? blue : muted, () -> {
+            String[] icons = {"▥", "◎", "⚙", "≡"};
+            Button item = button(icons[i] + "\n" + TABS[i], i == tab ? blueTint : panel, i == tab ? blue : muted, () -> {
                 if (tab != index) { tab = index; showTab(); }
             });
             item.setTextSize(12);
+            item.setGravity(Gravity.CENTER);
+            item.setMaxLines(2);
             item.setPadding(dp(1), 0, dp(1), 0);
             item.setSelected(i == tab);
-            navigation.addView(item, new LinearLayout.LayoutParams(0, dp(48), 1));
+            LinearLayout.LayoutParams navSize = new LinearLayout.LayoutParams(0, dp(58), 1);
+            navSize.setMargins(dp(2), 0, dp(2), 0);
+            navigation.addView(item, navSize);
         }
         roomsInput = null;
         fetchRooms = null;
@@ -343,7 +368,10 @@ public final class MainActivity extends Activity {
         }
         
         if (monitor.running) { 
-            monitor.stop(); 
+            manualStop = true;
+            wasRunning = true;
+            monitor.stop();
+            updateMonitor(); 
             stopService(new Intent(this, RoomMonitorService.class));
             return; 
         }
@@ -369,7 +397,19 @@ public final class MainActivity extends Activity {
     }
 
     private void updateMonitor() {
-        if (detached) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            runOnUiThread(this::updateMonitor);
+            return;
+        }
+        if (detached || monitor == null) return;
+        boolean runningNow = monitor.running;
+        boolean stopped = wasRunning && !runningNow;
+        wasRunning = runningNow;
+        if (stopped) {
+            String detail = manualStop ? "Bạn đã dừng phiên thủ công." : String.valueOf(monitor.status);
+            manualStop = false;
+            notifyStopped(detail);
+        }
         sessionStatus.setText(monitor.status);
         runButton.setText(monitor.running ? "Dừng" : "Bắt đầu");
         runButton.setEnabled(!monitor.loadingRooms || monitor.running);
@@ -381,6 +421,43 @@ public final class MainActivity extends Activity {
         if (tab == 3) renderJournal(currentScroll());
         
         if (monitorService != null) monitorService.refreshNotification();
+    }
+
+    private void notifyStopped(String detail) {
+        if (activityVisible && !isFinishing() && !isDestroyed()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Tool đã dừng")
+                    .setMessage(detail)
+                    .setPositiveButton("Đóng", null)
+                    .show();
+        }
+        android.app.NotificationManager manager =
+                (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            android.app.NotificationChannel channel = new android.app.NotificationChannel(
+                    STOP_CHANNEL, "Thông báo khi tool dừng",
+                    android.app.NotificationManager.IMPORTANCE_HIGH);
+            channel.enableVibration(true);
+            manager.createNotificationChannel(channel);
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        Intent open = new Intent(this, MainActivity.class);
+        open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        android.app.PendingIntent pending = android.app.PendingIntent.getActivity(this, 7401, open,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+        androidx.core.app.NotificationCompat.Builder notice =
+                new androidx.core.app.NotificationCompat.Builder(this, STOP_CHANNEL)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Room Monitor · Tool đã dừng")
+                    .setContentText(detail)
+                    .setStyle(new androidx.core.app.NotificationCompat.BigTextStyle().bigText(detail))
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                    .setDefaults(android.app.Notification.DEFAULT_SOUND | android.app.Notification.DEFAULT_VIBRATE)
+                    .setContentIntent(pending)
+                    .setAutoCancel(true);
+        manager.notify(STOP_NOTIFICATION, notice.build());
     }
 
     private int currentScroll() {
@@ -397,12 +474,12 @@ public final class MainActivity extends Activity {
 
         LinearLayout summary = column();
         GradientDrawable hero = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{color("#122340"), color("#214D87")});
+                new int[]{color("#172B49"), color("#164E63")});
         hero.setCornerRadius(dp(18));
         summary.setBackground(hero);
-        summary.setPadding(dp(15), dp(13), dp(15), dp(13));
+        summary.setPadding(dp(20), dp(18), dp(20), dp(18));
         summary.addView(text("Tổng ván đã ghi nhận", 14, color("#CBE1FF"), false));
-        gap(summary, text(String.valueOf(total), 34, Color.WHITE, true), 3);
+        gap(summary, text(String.valueOf(total), 42, Color.WHITE, true), 3);
         if (!monitor.running) gap(summary, text("Chưa mở phiên theo dõi", 12, color("#D6E6FD"), false), 2);
         gap(sections, summary, 11);
 
@@ -477,10 +554,10 @@ public final class MainActivity extends Activity {
     }
     private LinearLayout betStat(String caption, String value, int tone) {
         LinearLayout box = column();
-        box.setPadding(dp(9), dp(7), dp(9), dp(8));
-        box.setBackground(shape(base, 9, border));
+        box.setPadding(dp(12), dp(11), dp(12), dp(12));
+        box.setBackground(shape(base, 14, border));
         box.addView(text(caption, 11, muted, true));
-        gap(box, text(value, 14, tone, true), 3);
+        gap(box, text(value, 16, tone, true), 5);
         return box;
     }
     private String signedMoney(BigDecimal v) {
@@ -491,10 +568,10 @@ public final class MainActivity extends Activity {
     private LinearLayout account(String name, BigDecimal amount, int accent, int fill) {
         LinearLayout account = card();
         TextView title = text("Tài khoản " + name, 13, accent, true);
-        title.setBackground(shape(fill, 7, 0));
-        title.setPadding(dp(7), dp(4), dp(7), dp(4));
+        title.setBackground(shape(fill, 12, 0));
+        title.setPadding(dp(10), dp(6), dp(10), dp(6));
         account.addView(title, new LinearLayout.LayoutParams(-2, -2));
-        TextView balance = text(amount == null ? "—" : money.format(amount), 19, ink, true);
+        TextView balance = text(amount == null ? "—" : money.format(amount), 22, ink, true);
         balance.setMaxLines(2);
         gap(account, balance, 8);
         return account;
@@ -596,8 +673,13 @@ public final class MainActivity extends Activity {
         LinearLayout entries = card();
         if (monitor.journal.isEmpty())
             entries.addView(text("Chưa có sự kiện trong phiên.", 14, muted, false));
-        for (String event : monitor.journal)
-            gap(entries, text(event, 13, ink, false), 5);
+        for (String event : monitor.journal) {
+            TextView line = text(event, 12, ink, false);
+            line.setTypeface(Typeface.MONOSPACE);
+            line.setPadding(dp(12), dp(10), dp(12), dp(10));
+            line.setBackground(shape(base, 12, border));
+            gap(entries, line, 7);
+        }
         gap(sections, entries, 9);
     }
 
@@ -738,7 +820,7 @@ public final class MainActivity extends Activity {
         }
         multiProfile = supported;
         LinearLayout section = column();
-        section.setPadding(dp(9), dp(7), dp(9), dp(8));
+        section.setPadding(dp(8), dp(5), dp(8), dp(5));
         LinearLayout toolRow = row();
         toolRow.setGravity(Gravity.CENTER_VERTICAL);
         toolRow.addView(title("Trình duyệt"), new LinearLayout.LayoutParams(0, -2, 1));
@@ -780,7 +862,7 @@ public final class MainActivity extends Activity {
         pane.setBackground(shape(panel, 14, border));
         pane.setClipToOutline(true);
         LinearLayout header = row();
-        header.setPadding(dp(8), dp(1), dp(5), dp(1));
+        header.setPadding(dp(10), 0, dp(4), 0);
         header.setBackgroundColor(tint);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -1126,12 +1208,12 @@ public final class MainActivity extends Activity {
 
     private EditText addInput(LinearLayout target, String name, String value,
                               boolean secret, boolean multiple, Consumer<String> onChange) {
-        gap(target, text(name, 13, muted, true), 4);
+        gap(target, text(name, 13, muted, true), 12);
         EditText input = field("", value, secret, multiple);
         input.setContentDescription(name);
         input.setEnabled(!monitor.running);
         observe(input, onChange);
-        target.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        gap(target, input, 6);
         return input;
     }
 
@@ -1140,8 +1222,9 @@ public final class MainActivity extends Activity {
         input.setTextColor(ink);
         input.setHintTextColor(muted);
         input.setTextSize(14);
-        input.setPadding(dp(7), dp(3), dp(7), dp(3));
-        input.setBackgroundTintList(ColorStateList.valueOf(border));
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        input.setMinHeight(dp(46));
+        input.setBackground(shape(base, 12, border));
         input.setHint(hint);
         input.setInputType(InputType.TYPE_CLASS_TEXT
                 | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -1169,18 +1252,20 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout sections = column();
-        sections.setPadding(dp(12), dp(10), dp(12), dp(12));
+        sections.setPadding(dp(16), dp(16), dp(16), dp(20));
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(sections);
         body.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
         if (initialScroll != 0) scroll.post(() -> scroll.scrollTo(0, initialScroll));
         return sections;
     }
 
-    private TextView title(String title) { return text(title, 23, ink, true); }
+    private TextView title(String title) { return text(title, 26, ink, true); }
     private LinearLayout card() {
         LinearLayout card = column();
-        card.setPadding(dp(11), dp(9), dp(11), dp(10));
-        card.setBackground(shape(panel, 14, border));
+        card.setPadding(dp(15), dp(14), dp(15), dp(15));
+        card.setBackground(shape(panel, 18, border));
         return card;
     }
 
@@ -1201,7 +1286,9 @@ public final class MainActivity extends Activity {
         view.setText(label);
         view.setTextSize(size);
         view.setTextColor(tone);
-        if (strong) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setIncludeFontPadding(false);
+        view.setTypeface(Typeface.create(strong ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        view.setLineSpacing(dp(2), 1f);
         return view;
     }
 
@@ -1215,7 +1302,10 @@ public final class MainActivity extends Activity {
         button.setMinimumWidth(0);
         button.setMinHeight(dp(44));
         button.setPadding(dp(8), 0, dp(8), 0);
-        button.setBackground(shape(background, 9, 0));
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x223399FF), shape(background, 14, 0), null));
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setStateListAnimator(null);
         button.setOnClickListener(view -> action.run());
         return button;
     }
