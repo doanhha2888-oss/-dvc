@@ -1,18 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Quyền chạy ngầm & thông báo -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
 
-    <!-- Sửa icon và theme về mặc định của Android để không bị lỗi build -->
+    <!-- SỬA TẠI ĐÂY: Đổi label và trỏ icon về drawable -->
     <application
         android:allowBackup="true"
-        android:icon="@android:drawable/sym_def_app_icon"
-        android:label="Room Monitor"
+        android:icon="@drawable/ic_launcher"
+        android:label="Doanh Hà" 
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
         <activity
@@ -25,7 +24,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Khai báo Service chạy ngầm -->
         <service
             android:name=".RoomMonitorService"
             android:foregroundServiceType="dataSync"
