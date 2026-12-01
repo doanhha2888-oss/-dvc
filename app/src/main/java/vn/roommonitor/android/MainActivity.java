@@ -161,7 +161,7 @@ public final class MainActivity extends Activity {
         developerBuild = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         WebView.setWebContentsDebuggingEnabled(developerBuild);
         buildShell();
-        styleSystemBars(); // Gọi hàm style thanh trạng thái
+        styleSystemBars();
         
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIF);
@@ -175,7 +175,7 @@ public final class MainActivity extends Activity {
         Window window = getWindow();
         window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        window.setStatusBarColor(selectedTheme == 3 ? color("#000000") : color("#111F37"));
+        window.setStatusBarColor(selectedTheme == 1 ? base : (selectedTheme == 3 ? color("#000000") : color("#111F37")));
         window.setNavigationBarColor(panel);
     }
 
@@ -220,7 +220,7 @@ public final class MainActivity extends Activity {
                 == Configuration.UI_MODE_NIGHT_YES;
         switch (selectedTheme) {
             case 1:
-                base=color("#0D131F"); panel=color("#151E30"); ink=color("#F1F5F9");
+                base=color("#080B0E"); panel=color("#151E30"); ink=color("#F1F5F9");
                 muted=color("#94A3B8"); border=color("#2D3748"); blue=color("#38BDF8");
                 blueTint=color("#1E293B"); violet=color("#C084FC"); violetTint=color("#2E1065"); break;
             case 2:
@@ -258,7 +258,7 @@ public final class MainActivity extends Activity {
         savePreferences();
         applyThemePalette();
         if (rootLayout != null) rootLayout.setBackgroundColor(base);
-        if (toolbar != null) toolbar.setBackgroundColor(selectedTheme == 3 ? color("#0A0A0A") : color("#111F37"));
+        if (toolbar != null) toolbar.setBackgroundColor(selectedTheme == 1 ? base : (selectedTheme == 3 ? color("#0A0A0A") : color("#111F37")));
         if (navigation != null) navigation.setBackgroundColor(panel);
         styleSystemBars();
         showTab();
@@ -303,23 +303,24 @@ public final class MainActivity extends Activity {
         rootLayout.setBackgroundColor(base);
         toolbar = row();
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(14), dp(8), dp(11), dp(8));
-        toolbar.setBackgroundColor(selectedTheme == 3 ? color("#0A0A0A") : color("#111F37"));
-        LinearLayout title = column();
+        toolbar.setPadding(dp(18), dp(13), dp(16), dp(13));
+        toolbar.setBackgroundColor(selectedTheme == 1 ? base : selectedTheme == 3 ? color("#0A0A0A") : color("#111F37"));
         
-        // ĐÃ ĐỔI TÊN THÀNH DOANH HÀ
-        title.addView(text("Doanh Hà", 17, Color.WHITE, true));
+        LinearLayout title = column();
+        title.addView(text(selectedTheme == 1 ? "DOANH HÀ // MONITOR" : "DOANH HÀ", 20, selectedTheme == 1 ? color("#FCEE09") : Color.WHITE, true));
         
         sessionStatus = text("Sẵn sàng", 12, color("#C2D1EA"), false);
         title.addView(sessionStatus);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        runButton = button("Bắt đầu", color("#C1DBFF"), color("#173453"), this::toggleMonitor);
+        
+        runButton = button("Bắt đầu", selectedTheme == 1 ? color("#FCEE09") : color("#C1DBFF"), selectedTheme == 1 ? color("#080B0E") : color("#173453"), this::toggleMonitor);
+        
         toolbar.addView(runButton);
         rootLayout.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
         body = column();
         rootLayout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         navigation = row();
-        navigation.setPadding(dp(4), dp(4), dp(4), dp(4));
+        navigation.setPadding(dp(8), dp(8), dp(8), dp(10));
         navigation.setBackgroundColor(panel);
         rootLayout.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
         setContentView(rootLayout);
@@ -615,11 +616,19 @@ public final class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(5), 0, dp(5), 0);
         bar.setBackgroundColor(panel);
+        
         Button back = button("‹", panel, blue, () -> {
             if (browser.web != null && browser.web.canGoBack()) browser.web.goBack();
         });
         back.setContentDescription("Trang trước");
         bar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        
+        Button reload = button("↻", panel, blue, () -> {
+            if (browser.web != null) browser.web.reload();
+        });
+        reload.setContentDescription("Tải lại trang");
+        bar.addView(reload, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        
         bar.addView(text(browser.name, 13, ink, true), new LinearLayout.LayoutParams(0, -2, 1));
         if (developerBuild) bar.addView(button("DevTools", panel, blue, () -> showWebDebug(browser)));
         bar.addView(button("Thu nhỏ", blueTint, blue, this::closeExpandedBrowser));
@@ -810,9 +819,18 @@ public final class MainActivity extends Activity {
             return true;
         });
         address.addView(input, new LinearLayout.LayoutParams(0, dp(43), 1));
+        
         Button open = button("Mở", tint, accent, browser::open);
         open.setEnabled(!proxyBusy);
         address.addView(open);
+        
+        Button reload = button("↻", tint, accent, () -> {
+            if (browser.web != null) browser.web.reload();
+        });
+        reload.setContentDescription("Tải lại trang");
+        reload.setEnabled(!proxyBusy);
+        address.addView(reload, new LinearLayout.LayoutParams(dp(44), dp(43)));
+        
         pane.addView(address);
         detach(web);
         pane.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
