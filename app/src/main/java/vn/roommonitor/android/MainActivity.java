@@ -1,16 +1,24 @@
 package vn.roommonitor.android;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -31,6 +39,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewCompat;
@@ -92,6 +101,12 @@ public final class MainActivity extends Activity {
 
     private final NumberFormat money = NumberFormat.getCurrencyInstance(new Locale("vi", "VN"));
     private final Browser[] browsers = {new Browser("Web 1", "A"), new Browser("Web 2", "B")};
+    
+    // Khai báo Service
+    private RoomMonitorService monitorService;
+    private boolean monitorBound = false;
+    private static final int REQ_NOTIF = 100;
+    
     private RoomConnection monitor;
     private LinearLayout rootLayout, body, navigation, toolbar;
     private TextView sessionStatus;
@@ -116,15 +131,41 @@ public final class MainActivity extends Activity {
     private boolean multiProfile, developerBuild;
     private Browser expandedBrowser;
 
+    // Kết nối Service
+    private final ServiceConnection monitorConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            if (detached) return;
+            monitorService = ((RoomMonitorService.LocalBinder) service).getService();
+            monitor = monitorService.getMonitor();
+            monitorService.setActivityListener(MainActivity.this::updateMonitor);
+            monitor.setVisible(true);
+            sessionStatus.setText(monitor.status);
+            runButton.setText(monitor.running ? "Dừng" : "Bắt đầu");
+            showTab();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            monitorService = null;
+            monitor = null;
+        }
+    };
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         loadPreferences();
         applyThemePalette();
-        monitor = new RoomConnection(this::updateMonitor);
+        
         developerBuild = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         WebView.setWebContentsDebuggingEnabled(developerBuild);
         buildShell();
-        showTab();
+        
+        // Xin quyền thông báo
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIF);
+        }
+        
+        // Bind Service
+        bindService(new Intent(this, RoomMonitorService.class), monitorConnection, Context.BIND_AUTO_CREATE);
+        monitorBound = true;
     }
 
     private void loadPreferences() {
@@ -228,7 +269,12 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         detached = true;
         savePreferences();
-        if (monitor != null) monitor.destroy();
+        
+        if (monitorBound) {
+            try { unbindService(monitorConnection); } catch (Exception ignored) {}
+            monitorBound = false;
+        }
+        
         for (Browser browser : browsers) browser.close();
         super.onDestroy();
     }
@@ -264,6 +310,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showTab() {
+        if (monitor == null) return; 
+        
         boolean expanded = tab == 1 && expandedBrowser != null;
         toolbar.setVisibility(expanded ? View.GONE : View.VISIBLE);
         navigation.setVisibility(expanded ? View.GONE : View.VISIBLE);
@@ -289,7 +337,17 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleMonitor() {
-        if (monitor.running) { monitor.stop(); return; }
+        if (monitor == null) {
+            message("Đang khởi tạo, vui lòng đợi…");
+            return;
+        }
+        
+        if (monitor.running) { 
+            monitor.stop(); 
+            stopService(new Intent(this, RoomMonitorService.class));
+            return; 
+        }
+        
         Set<String> rooms = RoomConnection.parseRooms(roomText);
         if (!RoomConnection.validToken(tokenA) || !RoomConnection.validToken(tokenB) || rooms.isEmpty()) {
             message("Cần Token A, Token B và danh sách phòng trong Cấu hình.");
@@ -303,6 +361,9 @@ public final class MainActivity extends Activity {
             message("Tổng cược mục tiêu và ngưỡng số dư không được âm.");
             tab = 2; showTab(); return;
         }
+        
+        ContextCompat.startForegroundService(this, new Intent(this, RoomMonitorService.class));
+        
         monitor.start(tokenA, tokenB, rooms, playerId, lobbyId,
                 betAmount, targetBet, minBalance, roomAmounts);
     }
@@ -318,6 +379,8 @@ public final class MainActivity extends Activity {
         }
         if (tab == 0) renderDashboard(currentScroll());
         if (tab == 3) renderJournal(currentScroll());
+        
+        if (monitorService != null) monitorService.refreshNotification();
     }
 
     private int currentScroll() {
