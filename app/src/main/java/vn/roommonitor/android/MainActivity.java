@@ -28,7 +28,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
-import android.webkit.HttpAuthHandler; // THÊM IMPORT NÀY
+import android.webkit.HttpAuthHandler;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -51,8 +51,13 @@ import androidx.webkit.WebViewFeature;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.math.BigDecimal;
+import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URL;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -120,8 +125,6 @@ public final class MainActivity extends Activity {
 
     private int base, panel, ink, muted, border, blue, blueTint, violet, violetTint;
     private String tokenA = "", tokenB = "", roomText = "", playerId = "", lobbyId = "";
-    
-    // THÊM BIẾN PROXY USER/PASS
     private String proxyHost = "", proxyPort = "", proxyUser = "", proxyPass = "";
 
     private int betAmount = 100;
@@ -133,6 +136,9 @@ public final class MainActivity extends Activity {
     private boolean detached;
     private boolean multiProfile, developerBuild;
     private Browser expandedBrowser;
+
+    // BIẾN LƯU TOKEN KUWIN TỰ ĐỘNG BẮT ĐƯỢC
+    private volatile String kuwinToken = "";
 
     private final ServiceConnection monitorConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
@@ -195,8 +201,6 @@ public final class MainActivity extends Activity {
         targetBet   = parseDouble(sp.getString("targetBet", "0"), 0);
         minBalance  = parseDouble(sp.getString("minBalance", "0"), 0);
         roomAmounts = sp.getString("roomAmounts", "");
-        
-        // LƯU PROXY USER/PASS
         proxyUser   = sp.getString("proxyUser", "");
         proxyPass   = sp.getString("proxyPass", "");
     }
@@ -219,7 +223,6 @@ public final class MainActivity extends Activity {
                 .putString("targetBet", String.valueOf(targetBet))
                 .putString("minBalance", String.valueOf(minBalance))
                 .putString("roomAmounts", roomAmounts)
-                // LƯU PROXY USER/PASS
                 .putString("proxyUser", proxyUser)
                 .putString("proxyPass", proxyPass)
                 .apply();
@@ -443,6 +446,26 @@ public final class MainActivity extends Activity {
         addWeighted(accounts, account("B", monitor.balanceB, violet, violetTint), 8);
         gap(sections, accounts, 6);
 
+        // ==========================================
+        // THẺ HOÀN TRẢ KUWIN
+        // ==========================================
+        LinearLayout hoanTraCard = card();
+        hoanTraCard.addView(text("Hoàn trả Kuwin", 16, ink, true));
+        
+        TextView tokenStatus = text(
+            kuwinToken.isEmpty() ? "⚠️ Chưa bắt được Token Kuwin. Hãy vào tab Trình duyệt, mở Kuwin và đăng nhập." : "✅ Đã bắt được Token Kuwin!",
+            12, kuwinToken.isEmpty() ? color("#F85149") : color("#3FB950"), false
+        );
+        gap(hoanTraCard, tokenStatus, 4);
+        
+        LinearLayout hoanTraRow = row();
+        addWeighted(hoanTraRow, button("Check Hoàn Trả", blueTint, blue, this::checkHoanTra), 0);
+        addWeighted(hoanTraRow, button("Nhận Hoàn Trả", violetTint, violet, this::nhanHoanTra), 8);
+        gap(hoanTraCard, hoanTraRow, 9);
+        
+        gap(sections, hoanTraCard, 11);
+        // ==========================================
+
         LinearLayout bets = card();
         bets.addView(text("Đặt cược", 16, ink, true));
         LinearLayout betRow1 = row();
@@ -493,6 +516,107 @@ public final class MainActivity extends Activity {
         }
         gap(sections, results, 11);
     }
+
+    // ==========================================
+    // LOGIC XỬ LÝ API HOÀN TRẢ KUWIN
+    // ==========================================
+    private void checkHoanTra() {
+        if (kuwinToken.isEmpty()) {
+            message("Chưa bắt được Token Kuwin. Hãy vào tab Trình duyệt, mở Kuwin và đăng nhập trước.");
+            return;
+        }
+        
+        message("Đang kiểm tra hoàn trả...");
+        
+        new Thread(() -> {
+            try {
+                URL url = new URL("https://kuwin2.co/api/1.0/anyTimeDiscount/refreshMemberDetail");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+                conn.setRequestProperty("Authorization", kuwinToken); // Dùng token đã bắt được
+                conn.setRequestProperty("x-requested-with", "XMLHttpRequest");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36");
+
+                int responseCode = conn.getResponseCode();
+                InputStream is = (responseCode >= 200 && responseCode < 300) ? conn.getInputStream() : conn.getErrorStream();
+                
+                BufferedReader reader = new BufferedReader(new InputStreamReader(is));
+                StringBuilder response = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    response.append(line);
+                }
+                reader.close();
+
+                String result = response.toString();
+                runOnUiThread(() -> showResultDialog("Kết quả Check Hoàn Trả", responseCode, result));
+
+            } catch (Exception e) {
+                runOnUiThread(() -> message("Lỗi kết nối: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void nhanHoanTra() {
+        if (kuwinToken.isEmpty()) {
+            message("Chưa bắt được Token Kuwin. Hãy vào tab Trình duyệt, mở Kuwin và đăng nhập trước.");
+            return;
+        }
+        
+        message("Đang gửi yêu cầu nhận hoàn trả...");
+
+        new Thread(() -> {
+            try {
+                URL url = new URL("https://kuwin2.co/api/1.0/anyTimeDiscount/receive");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+                conn.setRequestProperty("Authorization", kuwinToken); // Dùng token đã bắt được
+                conn.setRequestProperty("x-requested-with", "XMLHttpRequest");
+                conn.setRequestProperty("Content-Type", "application/json;charset=utf-8");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36");
+                
+                conn.setDoOutput(true);
+                conn.getOutputStream().close(); // Gửi body rỗng
+
+                int responseCode = conn.getResponseCode();
+                InputStream is = (responseCode >= 200 && responseCode < 300) ? conn.getInputStream() : conn.getErrorStream();
+                
+                BufferedReader reader = new BufferedReader(new InputStreamReader(is));
+                StringBuilder response = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    response.append(line);
+                }
+                reader.close();
+
+                String result = response.toString();
+                runOnUiThread(() -> showResultDialog("Kết quả Nhận Hoàn Trả", responseCode, result));
+
+            } catch (Exception e) {
+                runOnUiThread(() -> message("Lỗi kết nối: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void showResultDialog(String title, int code, String jsonResult) {
+        String prettyJson = jsonResult;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                prettyJson = new JSONObject(jsonResult).toString(4);
+            } else {
+                prettyJson = new JSONObject(jsonResult).toString(2);
+            }
+        } catch (Exception ignored) {}
+
+        new AlertDialog.Builder(this)
+                .setTitle(title + " (HTTP " + code + ")")
+                .setMessage(prettyJson)
+                .setPositiveButton("Đóng", null)
+                .show();
+    }
+    // ==========================================
 
     private LinearLayout betStat(String caption, String value) {
         return betStat(caption, value, ink);
@@ -758,7 +882,6 @@ public final class MainActivity extends Activity {
         }
         section.addView(toolRow, new LinearLayout.LayoutParams(-1, -2));
         
-        // Hiển thị thông tin proxy trên nút bấm
         String proxyLabel = "Proxy chung · Tắt";
         if (!proxyHost.isEmpty()) {
             proxyLabel = "Proxy chung · " + proxyHost + ":" + proxyPort;
@@ -892,7 +1015,6 @@ public final class MainActivity extends Activity {
         EditText portField = field("Cổng", proxyPort, false, false);
         portField.setInputType(InputType.TYPE_CLASS_NUMBER);
         
-        // THÊM 2 Ô NHẬP USER VÀ PASS
         EditText userField = field("Tài khoản Proxy (nếu có)", proxyUser, false, false);
         EditText passField = field("Mật khẩu Proxy (nếu có)", proxyPass, true, false);
         
@@ -940,7 +1062,7 @@ public final class MainActivity extends Activity {
             proxyUser = user;
             proxyPass = pass;
             proxyBusy = false;
-            savePreferences(); // Lưu lại cấu hình proxy
+            savePreferences();
             if (tab == 1) showTab();
         };
         try {
@@ -979,7 +1101,7 @@ public final class MainActivity extends Activity {
         if (browser == null) return;
         if (url == null) url = "";
         if (method == null) method = "";
-        String token = null, game = null;
+        String token = null, game = null, authHeader = null;
         if (headersJson != null && !headersJson.isEmpty()) {
             try {
                 JSONObject h = new JSONObject(headersJson);
@@ -988,9 +1110,21 @@ public final class MainActivity extends Activity {
                     String v = h.optString(k, "");
                     if ("x-authentication-token".equalsIgnoreCase(k)) token = v;
                     else if ("game-identifier".equalsIgnoreCase(k)) game = v;
+                    else if ("authorization".equalsIgnoreCase(k)) authHeader = v; // BẮT TOKEN KUWIN
                 }
             } catch (Exception ignored) {}
         }
+        
+        // CẬP NHẬT KUWIN TOKEN NẾU CÓ
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            if (!authHeader.equals(kuwinToken)) {
+                kuwinToken = authHeader;
+                runOnUiThread(() -> {
+                    if (tab == 0) renderDashboard(0);
+                });
+            }
+        }
+
         if (token != null && !token.isEmpty()) {
             browser.capturedToken = token;
             browser.capturedAt = System.currentTimeMillis();
@@ -1078,11 +1212,9 @@ public final class MainActivity extends Activity {
                         }
                     }
                     
-                    // XỬ LÝ XÁC THỰC PROXY TẠI ĐÂY
                     @Override
                     public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {
                         if (!proxyUser.isEmpty() && !proxyPass.isEmpty()) {
-                            // Nếu đã cài User/Pass trong cấu hình, tự động điền
                             handler.proceed(proxyUser, proxyPass);
                         } else {
                             super.onReceivedHttpAuthRequest(view, handler, host, realm);
@@ -1092,15 +1224,27 @@ public final class MainActivity extends Activity {
                     @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         try {
                             Map<String, String> headers = request.getRequestHeaders();
-                            String token = null, game = null;
+                            String token = null, game = null, authHeader = null;
                             if (headers != null) {
                                 for (Map.Entry<String, String> e : headers.entrySet()) {
                                     String k = e.getKey();
                                     if (k == null) continue;
                                     if ("x-authentication-token".equalsIgnoreCase(k)) token = e.getValue();
                                     else if ("game-identifier".equalsIgnoreCase(k)) game = e.getValue();
+                                    else if ("authorization".equalsIgnoreCase(k)) authHeader = e.getValue(); // BẮT TOKEN KUWIN
                                 }
                             }
+                            
+                            // CẬP NHẬT KUWIN TOKEN NẾU CÓ
+                            if (authHeader != null && authHeader.startsWith("Bearer ")) {
+                                if (!authHeader.equals(kuwinToken)) {
+                                    kuwinToken = authHeader;
+                                    runOnUiThread(() -> {
+                                        if (tab == 0) renderDashboard(0);
+                                    });
+                                }
+                            }
+
                             String url = request.getUrl().toString();
                             Set<String> found = new LinkedHashSet<>();
                             scanRooms(url, found);
