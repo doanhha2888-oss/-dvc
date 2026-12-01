@@ -34,7 +34,6 @@ public class RoomMonitorService extends Service {
     private long lastNotifUpdate = 0L;
     private final NumberFormat moneyFmt = NumberFormat.getCurrencyInstance(new Locale("vi", "VN"));
 
-    // Cấu hình lưu trữ để tự phục hồi
     private String lastTokenA, lastTokenB, lastPlayerId, lastLobbyId, lastRoomAmounts;
     private Set<String> lastRooms;
     private int lastBetAmount;
@@ -59,7 +58,6 @@ public class RoomMonitorService extends Service {
         handler.post(recoveryRunnable);
     }
 
-    // LOGIC TỰ ĐỘNG PHỤC HỒI
     private final Runnable recoveryRunnable = new Runnable() {
         @Override
         public void run() {
