@@ -75,7 +75,7 @@ import java.util.regex.Pattern;
 public final class MainActivity extends Activity {
     private static final String PREF_NAME = "RoomMonitorConfig";
     private static final String PREF_THEME = "pref_theme";
-    private static final String[] TABS = {"Theo dõi", "Trình duyệt", "Cấu hình", "Nhật ký"};
+    private static final String[] TABS = {"Theo dõi", "Trình duyệt", "Cấu hình", "Nhật ký", "Hoàn trả Kuwin"};
     private static final String[] PROTOCOLS = {"http", "https", "socks5"};
 
     public static final String[] THEMES = {
@@ -137,8 +137,8 @@ public final class MainActivity extends Activity {
     private boolean multiProfile, developerBuild;
     private Browser expandedBrowser;
 
-    // BIẾN LƯU TOKEN KUWIN TỰ ĐỘNG BẮT ĐƯỢC
     private volatile String kuwinToken = "";
+    private TextView cashbackResultText;
 
     private final ServiceConnection monitorConnection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
@@ -190,7 +190,7 @@ public final class MainActivity extends Activity {
 
     private void loadPreferences() {
         SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
-        selectedTheme = sp.getInt(PREF_THEME, 0);
+        selectedTheme = sp.getInt(PREF_THEME, 1); // Mặc định Cyber
         tokenA = sp.getString("tokenA", "");
         tokenB = sp.getString("tokenB", "");
         roomText = sp.getString("roomText", "");
@@ -333,7 +333,7 @@ public final class MainActivity extends Activity {
         body = column();
         rootLayout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         navigation = row();
-        navigation.setPadding(dp(8), dp(8), dp(8), dp(10));
+        navigation.setPadding(dp(4), dp(8), dp(4), dp(10));
         navigation.setBackgroundColor(panel);
         rootLayout.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
         setContentView(rootLayout);
@@ -352,18 +352,121 @@ public final class MainActivity extends Activity {
             Button item = button(TABS[i], i == tab ? blueTint : panel, i == tab ? blue : muted, () -> {
                 if (tab != index) { tab = index; showTab(); }
             });
-            item.setTextSize(12);
+            item.setTextSize(11);
             item.setPadding(dp(1), 0, dp(1), 0);
             item.setSelected(i == tab);
             navigation.addView(item, new LinearLayout.LayoutParams(0, dp(48), 1));
         }
         roomsInput = null;
         fetchRooms = null;
+        cashbackResultText = null;
         body.removeAllViews();
         if (tab == 0) renderDashboard(0);
         else if (tab == 1) buildBrowser();
         else if (tab == 2) buildSettings();
-        else renderJournal(0);
+        else if (tab == 3) renderJournal(0);
+        else if (tab == 4) buildCashbackTab();
+    }
+
+    private void buildCashbackTab() {
+        LinearLayout sections = scrollSection(0);
+        sections.addView(title("Hoàn trả Kuwin"));
+
+        LinearLayout card = card();
+        card.addView(text("Yêu cầu xác thực", 14, ink, true));
+        card.addView(text("App đã tự động bắt Token Kuwin từ Trình duyệt. Nếu muốn nhập tay, hãy sửa bên dưới:", 12, muted, false));
+
+        EditText inputToken = field("Chưa bắt được Token Kuwin...", kuwinToken, false, false);
+        inputToken.setSingleLine(false);
+        inputToken.setMinLines(3);
+        observe(inputToken, val -> kuwinToken = val.trim());
+        gap(card, inputToken, 8);
+
+        LinearLayout btnRow = row();
+        addWeighted(btnRow, button("🔍 Check Hoàn Trả", blueTint, blue, () -> callKuwinApi(false)), 0);
+        addWeighted(btnRow, button("🎁 Nhận Hoàn Trả", violetTint, violet, () -> callKuwinApi(true)), 8);
+        gap(card, btnRow, 12);
+
+        TextView resLabel = text("Kết quả API:", 13, muted, true);
+        gap(card, resLabel, 10);
+
+        cashbackResultText = text("Chưa có dữ liệu. Hãy bấm nút kiểm tra.", 13, ink, false);
+        cashbackResultText.setTextIsSelectable(true);
+        cashbackResultText.setPadding(dp(10), dp(10), dp(10), dp(10));
+        cashbackResultText.setBackground(shape(base, 8, border));
+        cashbackResultText.setMinLines(6);
+        
+        gap(card, cashbackResultText, 4);
+        gap(sections, card, 9);
+    }
+
+    private void callKuwinApi(boolean isReceive) {
+        String token = kuwinToken.trim();
+        if (token.isEmpty()) {
+            message("Chưa bắt được Token Kuwin. Hãy vào tab Trình duyệt, mở Kuwin và đăng nhập trước.");
+            return;
+        }
+        
+        if (cashbackResultText != null) {
+            cashbackResultText.setText("Đang xử lý... Vui lòng đợi.");
+        }
+        message(isReceive ? "Đang gửi yêu cầu nhận hoàn trả..." : "Đang kiểm tra hoàn trả...");
+        
+        new Thread(() -> {
+            try {
+                String urlStr = isReceive 
+                    ? "https://kuwin2.co/api/1.0/anyTimeDiscount/receive" 
+                    : "https://kuwin2.co/api/1.0/anyTimeDiscount/refreshMemberDetail";
+                
+                URL url = new URL(urlStr);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod(isReceive ? "POST" : "GET");
+                
+                conn.setRequestProperty("accept", "application/json, text/plain, */*");
+                conn.setRequestProperty("accept-language", "vi-VN,vi;q=0.9,fr-FR;q=0.8,fr;q=0.7,en-US;q=0.6,en;q=0.5");
+                conn.setRequestProperty("authorization", token);
+                conn.setRequestProperty("content-language", "vi-VN");
+                conn.setRequestProperty("content-type", "application/json;charset=utf-8");
+                conn.setRequestProperty("origin", "https://kuwin2.co");
+                conn.setRequestProperty("referer", "https://kuwin2.co/Deposit");
+                conn.setRequestProperty("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36");
+                conn.setRequestProperty("x-requested-with", "XMLHttpRequest");
+                
+                if (isReceive) {
+                    conn.setDoOutput(true);
+                    conn.setFixedLengthStreamingMode(0);
+                }
+                
+                int responseCode = conn.getResponseCode();
+                InputStream is = (responseCode >= 200 && responseCode < 300) ? conn.getInputStream() : conn.getErrorStream();
+                
+                BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+                StringBuilder response = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    response.append(line).append("\n");
+                }
+                reader.close();
+                
+                final String finalResult = "HTTP " + responseCode + "\n\n" + response.toString();
+                
+                runOnUiThread(() -> {
+                    if (cashbackResultText != null) {
+                        cashbackResultText.setText(finalResult);
+                    }
+                    message(isReceive ? "Đã gửi lệnh nhận hoàn trả!" : "Đã check hoàn trả xong!");
+                });
+                
+            } catch (Exception e) {
+                final String err = e.toString();
+                runOnUiThread(() -> {
+                    if (cashbackResultText != null) {
+                        cashbackResultText.setText("Lỗi:\n" + err);
+                    }
+                    message("Lỗi kết nối API!");
+                });
+            }
+        }).start();
     }
 
     private void toggleMonitor() {
@@ -446,26 +549,6 @@ public final class MainActivity extends Activity {
         addWeighted(accounts, account("B", monitor.balanceB, violet, violetTint), 8);
         gap(sections, accounts, 6);
 
-        // ==========================================
-        // THẺ HOÀN TRẢ KUWIN
-        // ==========================================
-        LinearLayout hoanTraCard = card();
-        hoanTraCard.addView(text("Hoàn trả Kuwin", 16, ink, true));
-        
-        TextView tokenStatus = text(
-            kuwinToken.isEmpty() ? "⚠️ Chưa bắt được Token Kuwin. Hãy vào tab Trình duyệt, mở Kuwin và đăng nhập." : "✅ Đã bắt được Token Kuwin!",
-            12, kuwinToken.isEmpty() ? color("#F85149") : color("#3FB950"), false
-        );
-        gap(hoanTraCard, tokenStatus, 4);
-        
-        LinearLayout hoanTraRow = row();
-        addWeighted(hoanTraRow, button("Check Hoàn Trả", blueTint, blue, this::checkHoanTra), 0);
-        addWeighted(hoanTraRow, button("Nhận Hoàn Trả", violetTint, violet, this::nhanHoanTra), 8);
-        gap(hoanTraCard, hoanTraRow, 9);
-        
-        gap(sections, hoanTraCard, 11);
-        // ==========================================
-
         LinearLayout bets = card();
         bets.addView(text("Đặt cược", 16, ink, true));
         LinearLayout betRow1 = row();
@@ -516,107 +599,6 @@ public final class MainActivity extends Activity {
         }
         gap(sections, results, 11);
     }
-
-    // ==========================================
-    // LOGIC XỬ LÝ API HOÀN TRẢ KUWIN
-    // ==========================================
-    private void checkHoanTra() {
-        if (kuwinToken.isEmpty()) {
-            message("Chưa bắt được Token Kuwin. Hãy vào tab Trình duyệt, mở Kuwin và đăng nhập trước.");
-            return;
-        }
-        
-        message("Đang kiểm tra hoàn trả...");
-        
-        new Thread(() -> {
-            try {
-                URL url = new URL("https://kuwin2.co/api/1.0/anyTimeDiscount/refreshMemberDetail");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setRequestProperty("Accept", "application/json, text/plain, */*");
-                conn.setRequestProperty("Authorization", kuwinToken); // Dùng token đã bắt được
-                conn.setRequestProperty("x-requested-with", "XMLHttpRequest");
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36");
-
-                int responseCode = conn.getResponseCode();
-                InputStream is = (responseCode >= 200 && responseCode < 300) ? conn.getInputStream() : conn.getErrorStream();
-                
-                BufferedReader reader = new BufferedReader(new InputStreamReader(is));
-                StringBuilder response = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    response.append(line);
-                }
-                reader.close();
-
-                String result = response.toString();
-                runOnUiThread(() -> showResultDialog("Kết quả Check Hoàn Trả", responseCode, result));
-
-            } catch (Exception e) {
-                runOnUiThread(() -> message("Lỗi kết nối: " + e.getMessage()));
-            }
-        }).start();
-    }
-
-    private void nhanHoanTra() {
-        if (kuwinToken.isEmpty()) {
-            message("Chưa bắt được Token Kuwin. Hãy vào tab Trình duyệt, mở Kuwin và đăng nhập trước.");
-            return;
-        }
-        
-        message("Đang gửi yêu cầu nhận hoàn trả...");
-
-        new Thread(() -> {
-            try {
-                URL url = new URL("https://kuwin2.co/api/1.0/anyTimeDiscount/receive");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Accept", "application/json, text/plain, */*");
-                conn.setRequestProperty("Authorization", kuwinToken); // Dùng token đã bắt được
-                conn.setRequestProperty("x-requested-with", "XMLHttpRequest");
-                conn.setRequestProperty("Content-Type", "application/json;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36");
-                
-                conn.setDoOutput(true);
-                conn.getOutputStream().close(); // Gửi body rỗng
-
-                int responseCode = conn.getResponseCode();
-                InputStream is = (responseCode >= 200 && responseCode < 300) ? conn.getInputStream() : conn.getErrorStream();
-                
-                BufferedReader reader = new BufferedReader(new InputStreamReader(is));
-                StringBuilder response = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    response.append(line);
-                }
-                reader.close();
-
-                String result = response.toString();
-                runOnUiThread(() -> showResultDialog("Kết quả Nhận Hoàn Trả", responseCode, result));
-
-            } catch (Exception e) {
-                runOnUiThread(() -> message("Lỗi kết nối: " + e.getMessage()));
-            }
-        }).start();
-    }
-
-    private void showResultDialog(String title, int code, String jsonResult) {
-        String prettyJson = jsonResult;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                prettyJson = new JSONObject(jsonResult).toString(4);
-            } else {
-                prettyJson = new JSONObject(jsonResult).toString(2);
-            }
-        } catch (Exception ignored) {}
-
-        new AlertDialog.Builder(this)
-                .setTitle(title + " (HTTP " + code + ")")
-                .setMessage(prettyJson)
-                .setPositiveButton("Đóng", null)
-                .show();
-    }
-    // ==========================================
 
     private LinearLayout betStat(String caption, String value) {
         return betStat(caption, value, ink);
@@ -1014,7 +996,6 @@ public final class MainActivity extends Activity {
         EditText hostField = field("Máy chủ hoặc IP", proxyHost, false, false);
         EditText portField = field("Cổng", proxyPort, false, false);
         portField.setInputType(InputType.TYPE_CLASS_NUMBER);
-        
         EditText userField = field("Tài khoản Proxy (nếu có)", proxyUser, false, false);
         EditText passField = field("Mật khẩu Proxy (nếu có)", proxyPass, true, false);
         
@@ -1110,12 +1091,11 @@ public final class MainActivity extends Activity {
                     String v = h.optString(k, "");
                     if ("x-authentication-token".equalsIgnoreCase(k)) token = v;
                     else if ("game-identifier".equalsIgnoreCase(k)) game = v;
-                    else if ("authorization".equalsIgnoreCase(k)) authHeader = v; // BẮT TOKEN KUWIN
+                    else if ("authorization".equalsIgnoreCase(k)) authHeader = v;
                 }
             } catch (Exception ignored) {}
         }
         
-        // CẬP NHẬT KUWIN TOKEN NẾU CÓ
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             if (!authHeader.equals(kuwinToken)) {
                 kuwinToken = authHeader;
@@ -1231,11 +1211,10 @@ public final class MainActivity extends Activity {
                                     if (k == null) continue;
                                     if ("x-authentication-token".equalsIgnoreCase(k)) token = e.getValue();
                                     else if ("game-identifier".equalsIgnoreCase(k)) game = e.getValue();
-                                    else if ("authorization".equalsIgnoreCase(k)) authHeader = e.getValue(); // BẮT TOKEN KUWIN
+                                    else if ("authorization".equalsIgnoreCase(k)) authHeader = e.getValue();
                                 }
                             }
                             
-                            // CẬP NHẬT KUWIN TOKEN NẾU CÓ
                             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                                 if (!authHeader.equals(kuwinToken)) {
                                     kuwinToken = authHeader;
