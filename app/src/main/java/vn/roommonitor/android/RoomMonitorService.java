@@ -21,7 +21,9 @@ import java.util.Set;
 
 public class RoomMonitorService extends Service {
     public static final String CHANNEL_ID = "room_monitor_bg";
+    public static final String CHANNEL_ALERT_ID = "room_monitor_alert";
     public static final int NOTIFICATION_ID = 1001;
+    public static final int ALERT_NOTIFICATION_ID = 1002;
     public static final String ACTION_STOP = "vn.roommonitor.android.STOP";
 
     private final IBinder binder = new LocalBinder();
@@ -38,7 +40,8 @@ public class RoomMonitorService extends Service {
     private Set<String> lastRooms;
     private int lastBetAmount;
     private double lastTargetBet, lastMinBalance;
-    private boolean userStopped = false; 
+    private boolean userStopped = false;
+    private boolean hasNotifiedStop = false;
 
     public class LocalBinder extends Binder {
         public RoomMonitorService getService() { return RoomMonitorService.this; }
@@ -48,14 +51,51 @@ public class RoomMonitorService extends Service {
     public void onCreate() {
         super.onCreate();
         handler = new Handler(Looper.getMainLooper());
-        createChannel();
+        createChannels();
         monitor = new RoomConnection(() -> {
             Runnable listener = activityListener;
             if (listener != null) listener.run();
             updateNotificationThrottled();
+            checkAndNotifyStop();
         });
 
         handler.post(recoveryRunnable);
+    }
+
+    private void checkAndNotifyStop() {
+        if (monitor != null && !monitor.running && !hasNotifiedStop) {
+            String status = monitor.status;
+            if (status == null) return;
+
+            if (status.contains("mục tiêu") || status.contains("Đạt tổng cược")) {
+                sendAlertNotification("Đã đạt mục tiêu cược", "Hệ thống đã tự động dừng để bảo toàn lợi nhuận.");
+                hasNotifiedStop = true;
+            } else if (status.contains("Số dư") || status.contains("ngưỡng") || status.contains("thấp") || status.contains("hết tiền")) {
+                sendAlertNotification("Cảnh báo hết tiền!", "Số dư A hoặc B đã xuống dưới ngưỡng. Hãy nạp thêm tiền để hệ thống tự động cược tiếp.");
+                hasNotifiedStop = true;
+            }
+        } else if (monitor != null && monitor.running) {
+            hasNotifiedStop = false;
+        }
+    }
+
+    private void sendAlertNotification(String title, String message) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ALERT_ID)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setDefaults(NotificationCompat.DEFAULT_ALL);
+
+        nm.notify(ALERT_NOTIFICATION_ID, builder.build());
     }
 
     private final Runnable recoveryRunnable = new Runnable() {
@@ -81,6 +121,9 @@ public class RoomMonitorService extends Service {
                         
                         monitor.start(lastTokenA, lastTokenB, lastRooms, lastPlayerId, lastLobbyId,
                                 lastBetAmount, lastTargetBet, lastMinBalance, lastRoomAmounts);
+                        
+                        NotificationManager nm = getSystemService(NotificationManager.class);
+                        nm.cancel(ALERT_NOTIFICATION_ID);
                         
                         if (activityListener != null) {
                             handler.post(() -> {
@@ -115,12 +158,18 @@ public class RoomMonitorService extends Service {
         this.lastRoomAmounts = roomAmounts;
         
         this.userStopped = false; 
+        this.hasNotifiedStop = false;
         monitor.start(tokenA, tokenB, rooms, playerId, lobbyId, betAmount, targetBet, minBalance, roomAmounts);
+        
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.cancel(ALERT_NOTIFICATION_ID);
     }
 
     public void stopMonitor() {
         this.userStopped = true;
         monitor.stop();
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.cancel(ALERT_NOTIFICATION_ID);
     }
 
     @Override
@@ -179,8 +228,8 @@ public class RoomMonitorService extends Service {
                 body.append("B: ").append(moneyFmt.format(monitor.balanceB));
             }
         } else {
-            title = "Doanh Hà (Sẵn sàng)";
-            body.append("Nhấn mở app để cấu hình.");
+            title = "Doanh Hà (Đã dừng)";
+            body.append(monitor.status);
         }
         if (body.length() == 0) body.append("Chưa có dữ liệu");
 
@@ -213,11 +262,18 @@ public class RoomMonitorService extends Service {
                 .build();
     }
 
-    private void createChannel() {
+    private void createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Doanh Hà", NotificationManager.IMPORTANCE_LOW);
-            ch.setShowBadge(false);
-            getSystemService(NotificationManager.class).createNotificationChannel(ch);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            
+            NotificationChannel chBg = new NotificationChannel(CHANNEL_ID, "Doanh Hà (Chạy ngầm)", NotificationManager.IMPORTANCE_LOW);
+            chBg.setShowBadge(false);
+            nm.createNotificationChannel(chBg);
+
+            NotificationChannel chAlert = new NotificationChannel(CHANNEL_ALERT_ID, "Cảnh báo dừng cược", NotificationManager.IMPORTANCE_HIGH);
+            chAlert.setDescription("Thông báo khi bot dừng do hết tiền hoặc đạt mục tiêu");
+            chAlert.enableVibration(true);
+            nm.createNotificationChannel(chAlert);
         }
     }
 
