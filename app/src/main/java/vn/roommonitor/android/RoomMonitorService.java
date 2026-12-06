@@ -211,6 +211,7 @@ public class RoomMonitorService extends Service {
         stopSelf();
     }
 
+    // ĐÃ CẬP NHẬT ĐỂ HIỂN THỊ TỔNG VÁN VÀ TỔNG CƯỢC
     private void updateNotificationThrottled() {
         long now = System.currentTimeMillis();
         if (now - lastNotifUpdate < 800) return;
@@ -222,15 +223,23 @@ public class RoomMonitorService extends Service {
 
         if (monitor.running) {
             title = "Doanh Hà (Đang chạy)";
-            if (monitor.balanceA != null) body.append("A: ").append(moneyFmt.format(monitor.balanceA));
-            if (monitor.balanceB != null) {
-                if (body.length() > 0) body.append(" · ");
-                body.append("B: ").append(moneyFmt.format(monitor.balanceB));
+            
+            // Dòng 1: Tổng ván và Tổng cược
+            body.append("Ván: ").append(monitor.betRounds);
+            if (monitor.cumulativeBet != null) {
+                body.append(" · Cược: ").append(moneyFmt.format(monitor.cumulativeBet));
+            }
+
+            // Dòng 2: Số dư A và B
+            if (monitor.balanceA != null && monitor.balanceB != null) {
+                body.append("\nA: ").append(moneyFmt.format(monitor.balanceA));
+                body.append(" · B: ").append(moneyFmt.format(monitor.balanceB));
             }
         } else {
             title = "Doanh Hà (Đã dừng)";
             body.append(monitor.status);
         }
+        
         if (body.length() == 0) body.append("Chưa có dữ liệu");
 
         notifTitle = title;
@@ -254,7 +263,9 @@ public class RoomMonitorService extends Service {
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle(notifTitle).setContentText(notifText)
+                .setContentTitle(notifTitle)
+                .setContentText(notifText)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(notifText)) // Thêm dòng này để hiển thị nhiều dòng
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
                 .setContentIntent(pi).setPriority(NotificationCompat.PRIORITY_LOW)
