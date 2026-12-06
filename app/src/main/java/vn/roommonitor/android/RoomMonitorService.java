@@ -62,19 +62,32 @@ public class RoomMonitorService extends Service {
         handler.post(recoveryRunnable);
     }
 
+    // KIỂM TRA VÀ GỬI THÔNG BÁO KHI DỪNG CƯỢC (MỌI TRƯỜNG HỢP)
     private void checkAndNotifyStop() {
         if (monitor != null && !monitor.running && !hasNotifiedStop) {
             String status = monitor.status;
-            if (status == null) return;
+            if (status == null || status.isEmpty()) return;
 
+            // Nếu người dùng chủ động bấm nút Dừng, ta không gửi thông báo làm phiền
+            if (userStopped) {
+                hasNotifiedStop = true;
+                return;
+            }
+
+            // Phân loại lý do dừng để thông báo cho phù hợp
             if (status.contains("mục tiêu") || status.contains("Đạt tổng cược")) {
                 sendAlertNotification("Đã đạt mục tiêu cược", "Hệ thống đã tự động dừng để bảo toàn lợi nhuận.");
                 hasNotifiedStop = true;
             } else if (status.contains("Số dư") || status.contains("ngưỡng") || status.contains("thấp") || status.contains("hết tiền")) {
                 sendAlertNotification("Cảnh báo hết tiền!", "Số dư A hoặc B đã xuống dưới ngưỡng. Hãy nạp thêm tiền để hệ thống tự động cược tiếp.");
                 hasNotifiedStop = true;
+            } else {
+                // Các trường hợp lỗi khác (mất kết nối, lỗi API, v.v.)
+                sendAlertNotification("Tool đã dừng ngoài ý muốn", "Lý do: " + status);
+                hasNotifiedStop = true;
             }
         } else if (monitor != null && monitor.running) {
+            // Nếu tool đang chạy lại, reset cờ thông báo
             hasNotifiedStop = false;
         }
     }
@@ -88,12 +101,13 @@ public class RoomMonitorService extends Service {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ALERT_ID)
                 .setContentTitle(title)
                 .setContentText(message)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(message)) // Hiển thị đầy đủ nếu dài
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setPriority(NotificationCompat.PRIORITY_HIGH) // Ưu tiên cao (hiện popup)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setContentIntent(pi)
                 .setAutoCancel(true)
-                .setDefaults(NotificationCompat.DEFAULT_ALL);
+                .setDefaults(NotificationCompat.DEFAULT_ALL); // Kêu + Rung
 
         nm.notify(ALERT_NOTIFICATION_ID, builder.build());
     }
@@ -211,7 +225,6 @@ public class RoomMonitorService extends Service {
         stopSelf();
     }
 
-    // ĐÃ CẬP NHẬT ĐỂ HIỂN THỊ TỔNG VÁN VÀ TỔNG CƯỢC
     private void updateNotificationThrottled() {
         long now = System.currentTimeMillis();
         if (now - lastNotifUpdate < 800) return;
@@ -265,7 +278,7 @@ public class RoomMonitorService extends Service {
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle(notifTitle)
                 .setContentText(notifText)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(notifText)) // Thêm dòng này để hiển thị nhiều dòng
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(notifText))
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
                 .setContentIntent(pi).setPriority(NotificationCompat.PRIORITY_LOW)
@@ -282,7 +295,7 @@ public class RoomMonitorService extends Service {
             nm.createNotificationChannel(chBg);
 
             NotificationChannel chAlert = new NotificationChannel(CHANNEL_ALERT_ID, "Cảnh báo dừng cược", NotificationManager.IMPORTANCE_HIGH);
-            chAlert.setDescription("Thông báo khi bot dừng do hết tiền hoặc đạt mục tiêu");
+            chAlert.setDescription("Thông báo khi bot dừng do hết tiền, đạt mục tiêu hoặc lỗi");
             chAlert.enableVibration(true);
             nm.createNotificationChannel(chAlert);
         }
