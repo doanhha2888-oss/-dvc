@@ -125,6 +125,8 @@ public final class MainActivity extends Activity {
 
     private int base, panel, ink, muted, border, blue, blueTint, violet, violetTint;
     private String tokenA = "", tokenB = "", roomText = "", playerId = "", lobbyId = "";
+    
+    // BIẾN LƯU PROXY
     private String proxyHost = "", proxyPort = "", proxyUser = "", proxyPass = "";
 
     private int betAmount = 100;
@@ -172,12 +174,32 @@ public final class MainActivity extends Activity {
         buildShell();
         styleSystemBars();
         
+        // TỰ ĐỘNG ÁP DỤNG LẠI PROXY ĐÃ LƯU
+        applySavedProxy();
+        
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIF);
         }
         
         bindService(new Intent(this, RoomMonitorService.class), monitorConnection, Context.BIND_AUTO_CREATE);
         monitorBound = true;
+    }
+
+    private void applySavedProxy() {
+        if (proxyHost.isEmpty() || proxyPort.isEmpty()) return;
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return;
+
+        Executor ui = this::runOnUiThread;
+        Runnable done = () -> {
+            if (detached) return;
+            if (tab == 1) showTab();
+        };
+        try {
+            ProxyConfig config = new ProxyConfig.Builder()
+                    .addProxyRule(PROTOCOLS[proxyProtocol] + "://" + proxyHost + ":" + proxyPort)
+                    .build();
+            ProxyController.getInstance().setProxyOverride(config, ui, done);
+        } catch (Exception ignored) {}
     }
 
     private void styleSystemBars() {
@@ -191,6 +213,7 @@ public final class MainActivity extends Activity {
     private void loadPreferences() {
         SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
         selectedTheme = sp.getInt(PREF_THEME, 1); // Mặc định Cyber
+        
         tokenA = sp.getString("tokenA", "");
         tokenB = sp.getString("tokenB", "");
         roomText = sp.getString("roomText", "");
@@ -201,8 +224,13 @@ public final class MainActivity extends Activity {
         targetBet   = parseDouble(sp.getString("targetBet", "0"), 0);
         minBalance  = parseDouble(sp.getString("minBalance", "0"), 0);
         roomAmounts = sp.getString("roomAmounts", "");
+        
+        // ĐÃ THÊM LƯU VÀ ĐỌC PROXY ĐẦY ĐỦ
+        proxyHost   = sp.getString("proxyHost", "");
+        proxyPort   = sp.getString("proxyPort", "");
         proxyUser   = sp.getString("proxyUser", "");
         proxyPass   = sp.getString("proxyPass", "");
+        proxyProtocol = sp.getInt("proxyProtocol", 0);
     }
 
     private static double parseDouble(String s, double fallback) {
@@ -223,8 +251,12 @@ public final class MainActivity extends Activity {
                 .putString("targetBet", String.valueOf(targetBet))
                 .putString("minBalance", String.valueOf(minBalance))
                 .putString("roomAmounts", roomAmounts)
+                // ĐÃ THÊM LƯU PROXY
+                .putString("proxyHost", proxyHost)
+                .putString("proxyPort", proxyPort)
                 .putString("proxyUser", proxyUser)
                 .putString("proxyPass", proxyPass)
+                .putInt("proxyProtocol", proxyProtocol)
                 .apply();
     }
 
@@ -232,7 +264,7 @@ public final class MainActivity extends Activity {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         switch (selectedTheme) {
-            case 1:
+            case 1: // CYBER DARK
                 base=color("#080B0E"); panel=color("#151E30"); ink=color("#F1F5F9");
                 muted=color("#94A3B8"); border=color("#2D3748"); blue=color("#38BDF8");
                 blueTint=color("#1E293B"); violet=color("#C084FC"); violetTint=color("#2E1065"); break;
@@ -1411,4 +1443,4 @@ public final class MainActivity extends Activity {
         if (!detached && !isFinishing())
             Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
-}
+                                                                                 }
