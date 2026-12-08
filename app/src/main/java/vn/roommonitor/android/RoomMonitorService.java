@@ -62,19 +62,16 @@ public class RoomMonitorService extends Service {
         handler.post(recoveryRunnable);
     }
 
-    // KIỂM TRA VÀ GỬI THÔNG BÁO KHI DỪNG CƯỢC (MỌI TRƯỜNG HỢP)
     private void checkAndNotifyStop() {
         if (monitor != null && !monitor.running && !hasNotifiedStop) {
             String status = monitor.status;
             if (status == null || status.isEmpty()) return;
 
-            // Nếu người dùng chủ động bấm nút Dừng, ta không gửi thông báo làm phiền
             if (userStopped) {
                 hasNotifiedStop = true;
                 return;
             }
 
-            // Phân loại lý do dừng để thông báo cho phù hợp
             if (status.contains("mục tiêu") || status.contains("Đạt tổng cược")) {
                 sendAlertNotification("Đã đạt mục tiêu cược", "Hệ thống đã tự động dừng để bảo toàn lợi nhuận.");
                 hasNotifiedStop = true;
@@ -82,12 +79,10 @@ public class RoomMonitorService extends Service {
                 sendAlertNotification("Cảnh báo hết tiền!", "Số dư A hoặc B đã xuống dưới ngưỡng. Hãy nạp thêm tiền để hệ thống tự động cược tiếp.");
                 hasNotifiedStop = true;
             } else {
-                // Các trường hợp lỗi khác (mất kết nối, lỗi API, v.v.)
                 sendAlertNotification("Tool đã dừng ngoài ý muốn", "Lý do: " + status);
                 hasNotifiedStop = true;
             }
         } else if (monitor != null && monitor.running) {
-            // Nếu tool đang chạy lại, reset cờ thông báo
             hasNotifiedStop = false;
         }
     }
@@ -101,13 +96,13 @@ public class RoomMonitorService extends Service {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ALERT_ID)
                 .setContentTitle(title)
                 .setContentText(message)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(message)) // Hiển thị đầy đủ nếu dài
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setPriority(NotificationCompat.PRIORITY_HIGH) // Ưu tiên cao (hiện popup)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setContentIntent(pi)
                 .setAutoCancel(true)
-                .setDefaults(NotificationCompat.DEFAULT_ALL); // Kêu + Rung
+                .setDefaults(NotificationCompat.DEFAULT_ALL);
 
         nm.notify(ALERT_NOTIFICATION_ID, builder.build());
     }
@@ -236,14 +231,10 @@ public class RoomMonitorService extends Service {
 
         if (monitor.running) {
             title = "Doanh Hà (Đang chạy)";
-            
-            // Dòng 1: Tổng ván và Tổng cược
             body.append("Ván: ").append(monitor.betRounds);
             if (monitor.cumulativeBet != null) {
                 body.append(" · Cược: ").append(moneyFmt.format(monitor.cumulativeBet));
             }
-
-            // Dòng 2: Số dư A và B
             if (monitor.balanceA != null && monitor.balanceB != null) {
                 body.append("\nA: ").append(moneyFmt.format(monitor.balanceA));
                 body.append(" · B: ").append(moneyFmt.format(monitor.balanceB));
@@ -305,4 +296,4 @@ public class RoomMonitorService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE);
         else stopForeground(true);
     }
-}
+    }
