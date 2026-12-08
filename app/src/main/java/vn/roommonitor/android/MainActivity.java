@@ -79,12 +79,13 @@ public final class MainActivity extends Activity {
     private static final String[] PROTOCOLS = {"http", "https", "socks5"};
 
     public static final String[] THEMES = {
-            "Cyberpunk Glass (Premium Dark)",
+            "AURORA X (Next Gen UI)",
+            "Cyberpunk Glass (Dark)",
             "Cyber Dark (Cũ)",
             "Clean Light (Sáng)",
-            "OLED Pitch Black (Đen)",
-            "Emerald Forest (Xanh)",
-            "Royal Violet (Tím)"
+            "OLED Pitch Black",
+            "Emerald Forest",
+            "Royal Violet"
     };
 
     private static final Pattern ROOM_IN_JSON = Pattern.compile(
@@ -203,13 +204,13 @@ public final class MainActivity extends Activity {
         Window window = getWindow();
         window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        window.setStatusBarColor(selectedTheme == 0 ? base : (selectedTheme == 1 ? base : color("#111F37")));
-        window.setNavigationBarColor(selectedTheme == 0 ? color("#05050A") : panel);
+        window.setStatusBarColor(base);
+        window.setNavigationBarColor(base);
     }
 
     private void loadPreferences() {
         SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
-        selectedTheme = sp.getInt(PREF_THEME, 0); // Mặc định Cyberpunk Glass
+        selectedTheme = sp.getInt(PREF_THEME, 0); // Mặc định AURORA X
         
         tokenA = sp.getString("tokenA", "");
         tokenB = sp.getString("tokenB", "");
@@ -258,33 +259,44 @@ public final class MainActivity extends Activity {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         switch (selectedTheme) {
-            case 0: // CYBERPUNK GLASS PREMIUM DARK
+            case 0: // AURORA X – Next Generation UI
+                base = color("#06070A"); // Nền vũ trụ sâu thẳm
+                panel = color("#1A1C29"); // Nền kính mờ
+                ink = color("#FFFFFF"); // Trắng tinh khiết
+                muted = color("#8B93B0"); // Xám bạc
+                border = color("#3300F0FF"); // Viền Cyan phát sáng mờ
+                blue = color("#00F0FF"); // Aurora Cyan
+                blueTint = color("#1A00F0FF"); 
+                violet = color("#B436FF"); // Aurora Violet
+                violetTint = color("#1AB436FF"); 
+                break;
+            case 1: // Cyberpunk Glass
                 base=color("#05050A"); 
-                panel=color("#150F1A"); // Nền kính mờ (giả lập)
+                panel=color("#150F1A"); 
                 ink=color("#FFFFFF"); 
                 muted=color("#8B8E9F"); 
-                border=color("#40FF00FF"); // Viền Neon Pink mờ (25% alpha)
-                blue=color("#00FFCC"); // Neon Cyan
-                blueTint=color("#1AFFF0"); // Nền xanh mờ
-                violet=color("#FF00FF"); // Neon Magenta
+                border=color("#40FF00FF"); 
+                blue=color("#00FFCC"); 
+                blueTint=color("#1AFFF0"); 
+                violet=color("#FF00FF"); 
                 violetTint=color("#1AFF00FF"); break;
-            case 1: // Cyber Dark (Cũ)
+            case 2: // Cyber Dark (Cũ)
                 base=color("#080B0E"); panel=color("#151E30"); ink=color("#F1F5F9");
                 muted=color("#94A3B8"); border=color("#2D3748"); blue=color("#38BDF8");
                 blueTint=color("#1E293B"); violet=color("#C084FC"); violetTint=color("#2E1065"); break;
-            case 2:
+            case 3: // Clean Light
                 base=color("#F8FAFC"); panel=color("#FFFFFF"); ink=color("#0F172A");
                 muted=color("#64748B"); border=color("#E2E8F0"); blue=color("#0284C7");
                 blueTint=color("#E0F2FE"); violet=color("#7C3AED"); violetTint=color("#EDE9FE"); break;
-            case 3:
+            case 4: // OLED
                 base=color("#000000"); panel=color("#0D0D0D"); ink=color("#FFFFFF");
                 muted=color("#8E8E93"); border=color("#222222"); blue=color("#0A84FF");
                 blueTint=color("#1C1C1E"); violet=color("#BF5AF2"); violetTint=color("#2C153A"); break;
-            case 4:
+            case 5: // Emerald
                 base=color("#0B1C15"); panel=color("#112920"); ink=color("#ECFDF5");
                 muted=color("#86EFAC"); border=color("#1D4536"); blue=color("#10B981");
                 blueTint=color("#064E3B"); violet=color("#34D399"); violetTint=color("#065F46"); break;
-            case 5:
+            case 6: // Royal Violet
                 base=color("#130D24"); panel=color("#1E1538"); ink=color("#FAF5FF");
                 muted=color("#D8B4FE"); border=color("#3B2D6B"); blue=color("#A855F7");
                 blueTint=color("#2E1854"); violet=color("#F472B6"); violetTint=color("#4C1135"); break;
@@ -307,7 +319,7 @@ public final class MainActivity extends Activity {
         savePreferences();
         applyThemePalette();
         if (rootLayout != null) rootLayout.setBackgroundColor(base);
-        if (toolbar != null) toolbar.setBackgroundColor(selectedTheme == 0 ? color("#150F1A") : (selectedTheme == 1 ? base : color("#111F37")));
+        if (toolbar != null) toolbar.setBackgroundColor(selectedTheme == 0 ? color("#10000000") : (selectedTheme == 1 ? color("#150F1A") : color("#111F37")));
         if (navigation != null) navigation.setBackgroundColor(panel);
         styleSystemBars();
         showTab();
@@ -350,27 +362,51 @@ public final class MainActivity extends Activity {
     private void buildShell() {
         rootLayout = column();
         rootLayout.setBackgroundColor(base);
+        
         toolbar = row();
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(18), dp(13), dp(16), dp(13));
-        toolbar.setBackgroundColor(selectedTheme == 0 ? color("#150F1A") : (selectedTheme == 3 ? color("#0A0A0A") : color("#111F37")));
+        toolbar.setPadding(dp(18), dp(15), dp(16), dp(15));
+        
+        // Thanh trạng thái kính mờ AURORA
+        if (selectedTheme == 0) {
+            GradientDrawable glassBg = new GradientDrawable();
+            glassBg.setColor(color("#10000000"));
+            glassBg.setStroke(dp(1), color("#1A00F0FF"));
+            toolbar.setBackground(glassBg);
+        } else {
+            toolbar.setBackgroundColor(selectedTheme == 1 ? color("#150F1A") : (selectedTheme == 3 ? color("#0A0A0A") : color("#111F37")));
+        }
         
         LinearLayout title = column();
-        title.addView(text(selectedTheme == 0 ? "👾 DOANH HÀ // GLASS 🐾" : "DOANH HÀ", 20, selectedTheme == 0 ? color("#00FFCC") : (selectedTheme == 1 ? color("#FCEE09") : Color.WHITE), true));
         
-        sessionStatus = text("Sẵn sàng", 12, muted, false);
+        // Tiêu đề phát sáng AURORA
+        TextView titleTv = text("AURORA X", 22, selectedTheme == 0 ? color("#FFFFFF") : Color.WHITE, true);
+        if (selectedTheme == 0) titleTv.setShadowLayer(10, 0, 0, color("#00F0FF"));
+        title.addView(titleTv);
+        
+        TextView subTitle = text(selectedTheme == 0 ? "👾 DOANH HÀ // NEXT GEN" : "DOANH HÀ", 11, selectedTheme == 0 ? color("#00F0FF") : muted, false);
+        title.addView(subTitle);
+        
+        sessionStatus = text("Sẵn sàng", 11, muted, false);
         title.addView(sessionStatus);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         
-        runButton = button(monitor != null && monitor.running ? "🛑 DỪNG" : "🚀 BẮT ĐẦU", selectedTheme == 0 ? color("#FF00FF") : (selectedTheme == 1 ? color("#FCEE09") : color("#C1DBFF")), selectedTheme == 0 ? color("#000000") : color("#173453"), this::toggleMonitor);
+        // Nút Bắt đầu kiểu viên thuốc (Pill-shaped)
+        runButton = button(monitor != null && monitor.running ? "🛑 DỪNG" : "🚀 BẮT ĐẦU", 
+                selectedTheme == 0 ? color("#00F0FF") : (selectedTheme == 1 ? color("#FCEE09") : color("#C1DBFF")), 
+                color("#000000"), 
+                this::toggleMonitor);
+        runButton.setPadding(dp(20), 0, dp(20), 0);
         
         toolbar.addView(runButton);
         rootLayout.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+        
         body = column();
         rootLayout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        
         navigation = row();
-        navigation.setPadding(dp(4), dp(8), dp(4), dp(10));
-        navigation.setBackgroundColor(panel);
+        navigation.setPadding(dp(6), dp(8), dp(6), dp(12));
+        navigation.setBackgroundColor(base);
         rootLayout.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
         setContentView(rootLayout);
     }
@@ -385,9 +421,14 @@ public final class MainActivity extends Activity {
         navigation.removeAllViews();
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
-            Button item = button(TABS[i], i == tab ? (selectedTheme == 0 ? color("#3300FFCC") : blueTint) : panel, i == tab ? blue : muted, () -> {
-                if (tab != index) { tab = index; showTab(); }
-            });
+            
+            // Nút Tab kiểu AURORA
+            Button item = button(TABS[i], 
+                    i == tab ? (selectedTheme == 0 ? color("#3300F0FF") : blueTint) : color("#00000000"), 
+                    i == tab ? (selectedTheme == 0 ? color("#FFFFFF") : blue) : muted, 
+                    () -> {
+                        if (tab != index) { tab = index; showTab(); }
+                    });
             item.setTextSize(11);
             item.setPadding(dp(1), 0, dp(1), 0);
             item.setSelected(i == tab);
@@ -419,8 +460,8 @@ public final class MainActivity extends Activity {
         gap(card, inputToken, 8);
 
         LinearLayout btnRow = row();
-        addWeighted(btnRow, button("🔍 Check", selectedTheme == 0 ? color("#1A00FFCC") : blueTint, blue, () -> callKuwinApi(false)), 0);
-        addWeighted(btnRow, button("🎁 Nhận", selectedTheme == 0 ? color("#1AFF00FF") : violetTint, violet, () -> callKuwinApi(true)), 8);
+        addWeighted(btnRow, button("🔍 Check", selectedTheme == 0 ? color("#1A00F0FF") : blueTint, blue, () -> callKuwinApi(false)), 0);
+        addWeighted(btnRow, button("🎁 Nhận", selectedTheme == 0 ? color("#1AB436FF") : violetTint, violet, () -> callKuwinApi(true)), 8);
         gap(card, btnRow, 12);
 
         TextView resLabel = text("Kết quả API:", 13, muted, true);
@@ -428,8 +469,15 @@ public final class MainActivity extends Activity {
 
         cashbackResultText = text("Chưa có dữ liệu. Hãy bấm nút kiểm tra.", 13, ink, false);
         cashbackResultText.setTextIsSelectable(true);
-        cashbackResultText.setPadding(dp(10), dp(10), dp(10), dp(10));
-        cashbackResultText.setBackground(shape(base, 8, selectedTheme == 0 ? color("#3300FFCC") : border));
+        cashbackResultText.setPadding(dp(12), dp(12), dp(12), dp(12));
+        
+        // Kính mờ cho kết quả
+        GradientDrawable resBg = new GradientDrawable();
+        resBg.setColor(selectedTheme == 0 ? color("#1A000000") : base);
+        resBg.setCornerRadius(dp(12));
+        resBg.setStroke(dp(1), selectedTheme == 0 ? color("#3300F0FF") : border);
+        cashbackResultText.setBackground(resBg);
+        
         cashbackResultText.setMinLines(6);
         
         gap(card, cashbackResultText, 4);
@@ -568,16 +616,16 @@ public final class MainActivity extends Activity {
         int total = 0;
         for (int count : monitor.counts) total += count;
 
+        // Khối Summary (AURORA Gradient)
         LinearLayout summary = column();
-        GradientDrawable hero = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{selectedTheme == 0 ? color("#1AFF00FF") : color("#122340"), selectedTheme == 0 ? color("#1A00FFCC") : color("#214D87")});
-        hero.setCornerRadius(dp(18));
-        hero.setStroke(dp(1), selectedTheme == 0 ? color("#8800FFCC") : 0);
+        GradientDrawable hero = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{selectedTheme == 0 ? color("#00F0FF") : color("#122340"), selectedTheme == 0 ? color("#B436FF") : color("#214D87")});
+        hero.setCornerRadius(dp(20));
         summary.setBackground(hero);
-        summary.setPadding(dp(15), dp(13), dp(15), dp(13));
-        summary.addView(text("🐾 Tổng ván đã ghi nhận", 14, selectedTheme == 0 ? color("#00FFCC") : color("#CBE1FF"), false));
-        gap(summary, text(String.valueOf(total), 34, Color.WHITE, true), 3);
-        if (!monitor.running) gap(summary, text("Chưa mở phiên theo dõi", 12, muted, false), 2);
+        summary.setPadding(dp(18), dp(16), dp(18), dp(16));
+        summary.addView(text("🐾 Tổng ván đã ghi nhận", 14, Color.WHITE, false));
+        gap(summary, text(String.valueOf(total), 38, Color.WHITE, true), 3);
+        if (!monitor.running) gap(summary, text("Chưa mở phiên theo dõi", 12, Color.WHITE, false), 2);
         gap(sections, summary, 11);
 
         gap(sections, text("🐱 Số dư tài khoản 🐶", 16, ink, true), 13);
@@ -597,11 +645,11 @@ public final class MainActivity extends Activity {
         
         LinearLayout betRow2 = row();
         addWeighted(betRow2, betStat("PnL A", signedMoney(monitor.pnlA),
-                monitor.pnlA.signum() > 0 ? color("#3FB950")
-                        : monitor.pnlA.signum() < 0 ? color("#F85149") : ink), 0);
+                monitor.pnlA.signum() > 0 ? color("#00FF87")
+                        : monitor.pnlA.signum() < 0 ? color("#FF0055") : ink), 0);
         addWeighted(betRow2, betStat("PnL B", signedMoney(monitor.pnlB),
-                monitor.pnlB.signum() > 0 ? color("#3FB950")
-                        : monitor.pnlB.signum() < 0 ? color("#F85149") : ink), 8);
+                monitor.pnlB.signum() > 0 ? color("#00FF87")
+                        : monitor.pnlB.signum() < 0 ? color("#FF0055") : ink), 8);
         gap(bets, betRow2, 6);
         
         if (targetBet > 0) {
@@ -612,7 +660,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout results = card();
         results.addView(text("🏆 Kết quả các ván", 16, ink, true));
-        int[] colors = {color("#00FFCC"), color("#FF00FF"), color("#FFD700"), color("#8294AD")};
+        int[] colors = {color("#00F0FF"), color("#FF007F"), color("#FFD700"), color("#8294AD")};
         LinearLayout bar = row();
         bar.setBackground(shape(base, 8, 0));
         bar.setClipToOutline(true);
@@ -646,14 +694,23 @@ public final class MainActivity extends Activity {
     private LinearLayout betStat(String caption, String value) {
         return betStat(caption, value, ink);
     }
+    
     private LinearLayout betStat(String caption, String value, int tone) {
         LinearLayout box = column();
-        box.setPadding(dp(9), dp(7), dp(9), dp(8));
-        box.setBackground(shape(selectedTheme == 0 ? color("#10000000") : base, 9, selectedTheme == 0 ? color("#33FFFFFF") : border));
+        box.setPadding(dp(10), dp(8), dp(10), dp(9));
+        
+        // Glass box cho từng stat
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(selectedTheme == 0 ? color("#1AFFFFFF") : base);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), selectedTheme == 0 ? color("#22FFFFFF") : border);
+        box.setBackground(bg);
+        
         box.addView(text(caption, 11, muted, true));
         gap(box, text(value, 14, tone, true), 3);
         return box;
     }
+    
     private String signedMoney(BigDecimal v) {
         if (v == null) return "0 đ";
         return (v.signum() >= 0 ? "+" : "") + money.format(v);
@@ -662,10 +719,16 @@ public final class MainActivity extends Activity {
     private LinearLayout account(String name, BigDecimal amount, int accent, int fill) {
         LinearLayout account = card();
         TextView title = text(name, 13, accent, true);
-        title.setBackground(shape(fill, 7, selectedTheme == 0 ? color("#3300FFCC") : 0));
-        title.setPadding(dp(7), dp(4), dp(7), dp(4));
+        
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(selectedTheme == 0 ? color("#22000000") : fill);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), selectedTheme == 0 ? accent : 0);
+        title.setBackground(bg);
+        
+        title.setPadding(dp(8), dp(5), dp(8), dp(5));
         account.addView(title, new LinearLayout.LayoutParams(-2, -2));
-        TextView balance = text(amount == null ? "—" : money.format(amount), 19, ink, true);
+        TextView balance = text(amount == null ? "—" : money.format(amount), 20, ink, true);
         balance.setMaxLines(2);
         gap(account, balance, 8);
         return account;
@@ -678,7 +741,7 @@ public final class MainActivity extends Activity {
         LinearLayout themeCard = card();
         themeCard.addView(text("🎨 Giao diện ứng dụng", 14, ink, true));
         gap(themeCard, text("Tự chọn màu sắc và phong cách hiển thị:", 12, muted, false), 2);
-        gap(themeCard, button("Đổi giao diện · " + THEMES[selectedTheme], selectedTheme == 0 ? color("#1AFF00FF") : blueTint, blue, this::showThemeDialog), 8);
+        gap(themeCard, button("Đổi giao diện · " + THEMES[selectedTheme], selectedTheme == 0 ? color("#1AB436FF") : blueTint, blue, this::showThemeDialog), 8);
         gap(sections, themeCard, 9);
 
         LinearLayout accounts = card();
@@ -712,7 +775,7 @@ public final class MainActivity extends Activity {
         rooms.addView(text("📋 Danh sách phòng theo dõi", 14, ink, true));
         roomsInput = addInput(rooms, "Room ID", roomText, false, true, value -> roomText = value);
         roomsInput.setHint("Mỗi ID trên một dòng (Ví dụ: 101, 102)");
-        fetchRooms = button(monitor.loadingRooms ? "Đang tải phòng…" : "📥 Tải phòng từ máy chủ", selectedTheme == 0 ? color("#1A00FFCC") : blueTint, blue, this::fetchRooms);
+        fetchRooms = button(monitor.loadingRooms ? "Đang tải phòng…" : "📥 Tải phòng từ máy chủ", selectedTheme == 0 ? color("#1A00F0FF") : blueTint, blue, this::fetchRooms);
         fetchRooms.setEnabled(!monitor.loadingRooms && !monitor.running);
         gap(rooms, fetchRooms, 7);
         addInput(rooms, "WS Player ID (tùy chọn)", playerId, false, false, value -> playerId = value.trim());
@@ -810,7 +873,7 @@ public final class MainActivity extends Activity {
         if (!token.isEmpty()) {
             String target = browser == browsers[0] ? "A 🐱" : "B 🐶";
             LinearLayout actions = row();
-            addWeighted(actions, button("Gán Token " + target, selectedTheme == 0 ? color("#1A00FFCC") : blueTint, blue, () -> {
+            addWeighted(actions, button("Gán Token " + target, selectedTheme == 0 ? color("#1A00F0FF") : blueTint, blue, () -> {
                 if (browser == browsers[0]) tokenA = browser.capturedToken;
                 else tokenB = browser.capturedToken;
                 message("Đã gán token cho " + target);
@@ -839,7 +902,7 @@ public final class MainActivity extends Activity {
             TextView rv = text(sb.toString(), 13, ink, false);
             rv.setTextIsSelectable(true);
             roomsBox.addView(rv);
-            gap(roomsBox, button("Điền vào ô Room ID", selectedTheme == 0 ? color("#1A00FFCC") : blueTint, blue, () -> {
+            gap(roomsBox, button("Điền vào ô Room ID", selectedTheme == 0 ? color("#1A00F0FF") : blueTint, blue, () -> {
                 StringBuilder fill = new StringBuilder();
                 synchronized (browser.capturedRooms) {
                     for (String r : browser.capturedRooms) {
@@ -920,7 +983,7 @@ public final class MainActivity extends Activity {
         String[] labels = {"Web 1 🐱", "Web 2 🐶", "Cả hai 🐾"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
-            addWeighted(choice, button(labels[i], layout == i ? (selectedTheme == 0 ? color("#3300FFCC") : blueTint) : panel, layout == i ? blue : muted, () -> {
+            addWeighted(choice, button(labels[i], layout == i ? (selectedTheme == 0 ? color("#3300F0FF") : blueTint) : panel, layout == i ? blue : muted, () -> {
                 layout = index;
                 savePreferences();
                 showTab();
@@ -939,7 +1002,7 @@ public final class MainActivity extends Activity {
 
     private View browserPane(Browser browser, int accent, int tint) {
         LinearLayout pane = column();
-        pane.setBackground(shape(panel, 14, selectedTheme == 0 ? color("#3300FFCC") : border));
+        pane.setBackground(shape(panel, 14, selectedTheme == 0 ? color("#3300F0FF") : border));
         pane.setClipToOutline(true);
         LinearLayout header = row();
         header.setPadding(dp(8), dp(1), dp(5), dp(1));
@@ -1341,8 +1404,14 @@ public final class MainActivity extends Activity {
         input.setTextColor(ink);
         input.setHintTextColor(muted);
         input.setTextSize(14);
-        input.setPadding(dp(7), dp(3), dp(7), dp(3));
-        input.setBackgroundTintList(ColorStateList.valueOf(selectedTheme == 0 ? color("#3300FFCC") : border));
+        input.setPadding(dp(10), dp(5), dp(10), dp(5));
+        
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(selectedTheme == 0 ? color("#1A000000") : color("#091321"));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), selectedTheme == 0 ? color("#3300F0FF") : border);
+        input.setBackground(bg);
+        
         input.setHint(hint);
         input.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : multiple ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         if (multiple) input.setMinLines(2);
@@ -1372,17 +1441,25 @@ public final class MainActivity extends Activity {
         return sections;
     }
 
-    private TextView title(String title) { return text(title, 23, selectedTheme == 0 ? color("#00FFCC") : ink, true); }
+    private TextView title(String title) { 
+        TextView tv = text(title, 24, selectedTheme == 0 ? color("#FFFFFF") : ink, true);
+        if (selectedTheme == 0) {
+            tv.setShadowLayer(8, 0, 0, color("#B436FF"));
+        }
+        return tv; 
+    }
     
     private LinearLayout card() {
         LinearLayout card = column();
-        card.setPadding(dp(11), dp(9), dp(11), dp(10));
-        // Nếu là Cyberpunk Glass thì dùng nền mờ (20% opacity) và viền neon
+        card.setPadding(dp(14), dp(12), dp(14), dp(13));
+        
+        // Hiệu ứng AURORA Glass
         if (selectedTheme == 0) {
             GradientDrawable glassBg = new GradientDrawable();
-            glassBg.setColor(color("#1AFFFFFF")); // Trắng mờ 10%
-            glassBg.setCornerRadius(dp(14));
-            glassBg.setStroke(dp(1), color("#40FF00FF")); // Viền Pink mờ 25%
+            glassBg.setColors(new int[]{color("#2AFFFFFF"), color("#08FFFFFF")});
+            glassBg.setOrientation(GradientDrawable.Orientation.TL_BR);
+            glassBg.setCornerRadius(dp(18));
+            glassBg.setStroke(dp(1), color("#4400F0FF"));
             card.setBackground(glassBg);
         } else {
             card.setBackground(shape(panel, 14, border));
@@ -1420,8 +1497,21 @@ public final class MainActivity extends Activity {
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setMinHeight(dp(44));
-        button.setPadding(dp(8), 0, dp(8), 0);
-        button.setBackground(shape(background, 9, 0));
+        button.setPadding(dp(12), 0, dp(12), 0);
+        
+        // Nút kiểu viên thuốc cho AURORA
+        if (selectedTheme == 0) {
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(background);
+            pill.setCornerRadius(dp(50)); // Bo tròn hoàn toàn
+            if (background == color("#00000000")) {
+                pill.setStroke(dp(1), color("#33FFFFFF"));
+            }
+            button.setBackground(pill);
+        } else {
+            button.setBackground(shape(background, 9, 0));
+        }
+        
         button.setOnClickListener(view -> action.run());
         return button;
     }
@@ -1464,4 +1554,4 @@ public final class MainActivity extends Activity {
         if (!detached && !isFinishing())
             Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
-            }
+                    }
