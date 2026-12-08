@@ -231,10 +231,15 @@ public class RoomMonitorService extends Service {
 
         if (monitor.running) {
             title = "Doanh Hà (Đang chạy)";
+            
             body.append("Ván: ").append(monitor.betRounds);
+            if (monitor.getPendingRounds() > 0) {
+                body.append(" (Chờ: ").append(monitor.getPendingRounds()).append(")");
+            }
             if (monitor.cumulativeBet != null) {
                 body.append(" · Cược: ").append(moneyFmt.format(monitor.cumulativeBet));
             }
+
             if (monitor.balanceA != null && monitor.balanceB != null) {
                 body.append("\nA: ").append(moneyFmt.format(monitor.balanceA));
                 body.append(" · B: ").append(moneyFmt.format(monitor.balanceB));
@@ -296,4 +301,4 @@ public class RoomMonitorService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE);
         else stopForeground(true);
     }
-    }
+}
