@@ -48,13 +48,12 @@ public class RoomConnection {
     private static final long HEARTBEAT_MS     = 20000L;
     private static final long MIN_REMAINING_MS = 2000L;
 
-    // public state (read by MainActivity)
     public volatile boolean running;
     public volatile boolean loadingRooms;
     public volatile String status = "Sẵn sàng";
     public volatile BigDecimal balanceA = null;
     public volatile BigDecimal balanceB = null;
-    public final int[] counts = new int[4]; // [player, banker, tie, unknown]
+    public final int[] counts = new int[4];
     public final List<String> journal = Collections.synchronizedList(new ArrayList<>());
 
     public volatile BigDecimal cumulativeBet = BigDecimal.ZERO;
@@ -62,7 +61,6 @@ public class RoomConnection {
     public volatile BigDecimal pnlB = BigDecimal.ZERO;
     public volatile int betRounds = 0;
 
-    // config
     private volatile int betAmount = 100;
     private volatile double targetBet = 0;
     private volatile double minBalance = 0;
@@ -71,7 +69,6 @@ public class RoomConnection {
     private volatile String tokenA = "", tokenB = "";
     private volatile String playerId = "", lobbyId = "";
 
-    // internal
     private final Runnable onChange;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final OkHttpClient http = new OkHttpClient.Builder()
@@ -85,9 +82,11 @@ public class RoomConnection {
     private ScheduledExecutorService scheduler;
     private ExecutorService betPool;
     private volatile long lastReconnect = 0;
+    
     private final Set<String> betRoundsPlaced = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> betInfoRounds   = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> countedHandRounds = Collections.synchronizedSet(new LinkedHashSet<>());
+    
     private volatile double balACache = -1, balBCache = -1;
     private final Map<String, String> roundToRoom    = Collections.synchronizedMap(new HashMap<>());
     private final Map<String, String> channelToRoom  = Collections.synchronizedMap(new HashMap<>());
@@ -95,7 +94,6 @@ public class RoomConnection {
 
     public RoomConnection(Runnable onChange) { this.onChange = onChange; }
 
-    // ─── static helpers ─────────────────────────────────────────
     public static boolean validToken(String s) {
         return s != null && s.length() >= 8 && s.length() <= 2048;
     }
@@ -125,14 +123,12 @@ public class RoomConnection {
         }
     }
 
-    // ─── lifecycle ──────────────────────────────────────────────
     public void setVisible(boolean v) { visible = v; }
     public void destroy() { stop(); }
 
     public void start(String tokenA, String tokenB, Set<String> rooms,
                       String playerId, String lobbyId) {
-        start(tokenA, tokenB, rooms, playerId, lobbyId,
-                betAmount, targetBet, minBalance, "");
+        start(tokenA, tokenB, rooms, playerId, lobbyId, betAmount, targetBet, minBalance, "");
     }
 
     public synchronized void start(String tokenA, String tokenB, Set<String> rooms,
@@ -198,7 +194,6 @@ public class RoomConnection {
         pushUpdate();
     }
 
-    // ─── WebSocket ──────────────────────────────────────────────
     private void connectWs() {
         if (stopRequested) return;
         try {
@@ -351,7 +346,6 @@ public class RoomConnection {
         return null;
     }
 
-    // ─── REST mapping ───────────────────────────────────────────
     private void restSyncTick() {
         if (stopRequested) return;
         if (pendingEvents.isEmpty()) return;
@@ -421,7 +415,9 @@ public class RoomConnection {
         }
     }
 
-    // ─── Balance ────────────────────────────────────────────────
+    // =======================================================
+    // [SỬA LỖI DỪNG NHẦM DO SỐ DƯ BỊ PHONG TỎA]
+    // =======================================================
     private void balanceTick() {
         if (stopRequested) return;
         try {
@@ -429,10 +425,16 @@ public class RoomConnection {
             if (a >= 0) { balACache = a; balanceA = BigDecimal.valueOf(a); }
             double b = fetchBalance(tokenB);
             if (b >= 0) { balBCache = b; balanceB = BigDecimal.valueOf(b); }
-            if (minBalance > 0 && balACache >= 0 && balBCache >= 0
-                    && (balACache < minBalance || balBCache < minBalance)) {
-                requestStop("Số dư dưới ngưỡng " + (long) minBalance + "đ.");
+            
+            // CHỈ KIỂM TRA SỐ DƯ KHI KHÔNG CÒN VÁN NÀO ĐANG CHỜ KẾT QUẢ
+            // Nếu đang có ván cược, tiền bị tạm giữ (phong tỏa), số dư hiển thị sẽ bị giảm.
+            // Đợi đến khi ván kết thúc, hoàn/cộng tiền xong mới kiểm tra lại.
+            if (betInfoRounds.isEmpty() && minBalance > 0 && balACache >= 0 && balBCache >= 0) {
+                if (balACache < minBalance || balBCache < minBalance) {
+                    requestStop("Số dư thực sự dưới ngưỡng " + (long) minBalance + "đ.");
+                }
             }
+            
             pushUpdate();
         } catch (Exception ignored) {}
     }
@@ -461,13 +463,11 @@ public class RoomConnection {
         } catch (Exception e) { return -1; }
     }
 
-    // ─── Heartbeat ──────────────────────────────────────────────
     private void heartbeatTick() {
         if (stopRequested || ws == null) return;
         try { ws.send("ping"); } catch (Exception ignored) {}
     }
 
-    // ─── Hand stats ─────────────────────────────────────────────
     private void recordHandOutcome(String roundId, JSONObject betOptions) {
         if (!countedHandRounds.add(roundId)) return;
         if (countedHandRounds.size() > 10000) {
@@ -485,7 +485,6 @@ public class RoomConnection {
         pushUpdate();
     }
 
-    // ─── Betting ────────────────────────────────────────────────
     private void handleRoundStart(String roomId, String roundId, String closeAtIso) {
         if (stopRequested) return;
         if (targetReached()) { requestStop("Đạt tổng cược mục tiêu."); return; }
@@ -602,7 +601,6 @@ public class RoomConnection {
         }
     }
 
-    // ─── helpers ────────────────────────────────────────────────
     private static Map<String, Integer> parseRoomAmounts(String raw) {
         Map<String, Integer> out = new HashMap<>();
         if (raw == null) return out;
@@ -675,7 +673,6 @@ public class RoomConnection {
         return (v.signum() >= 0 ? "+" : "") + v.toPlainString();
     }
 
-    // ─── Load rooms ─────────────────────────────────────────────
     public void loadRooms(String token, Consumer<List<String>> onOk, Consumer<String> onErr) {
         if (token == null || token.isEmpty()) { onErr.accept("Token rỗng."); return; }
         loadingRooms = true;
@@ -727,4 +724,4 @@ public class RoomConnection {
             }
         }).start();
     }
-}
+    }
