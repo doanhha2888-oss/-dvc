@@ -29,7 +29,7 @@ public class RoomMonitorService extends Service {
     private final IBinder binder = new LocalBinder();
     private RoomConnection monitor;
     private volatile Runnable activityListener;
-    private volatile String notifTitle = "Doanh Hà";
+    private volatile String notifTitle = "Doanh Hà 🐾";
     private volatile String notifText = "Đang khởi động…";
 
     private Handler handler;
@@ -73,13 +73,13 @@ public class RoomMonitorService extends Service {
             }
 
             if (status.contains("mục tiêu") || status.contains("Đạt tổng cược")) {
-                sendAlertNotification("Đã đạt mục tiêu cược", "Hệ thống đã tự động dừng để bảo toàn lợi nhuận.");
+                sendAlertNotification("🏆 Đã đạt mục tiêu cược", "Hệ thống đã tự động dừng để bảo toàn lợi nhuận.");
                 hasNotifiedStop = true;
             } else if (status.contains("Số dư") || status.contains("ngưỡng") || status.contains("thấp") || status.contains("hết tiền")) {
-                sendAlertNotification("Cảnh báo hết tiền!", "Số dư A hoặc B đã xuống dưới ngưỡng. Hãy nạp thêm tiền để hệ thống tự động cược tiếp.");
+                sendAlertNotification("⚠️ Cảnh báo hết tiền!", "Số dư A hoặc B đã xuống dưới ngưỡng. Hãy nạp thêm tiền để hệ thống tự động cược tiếp.");
                 hasNotifiedStop = true;
             } else {
-                sendAlertNotification("Tool đã dừng ngoài ý muốn", "Lý do: " + status);
+                sendAlertNotification("👽 Tool đã dừng ngoài ý muốn", "Lý do: " + status);
                 hasNotifiedStop = true;
             }
         } else if (monitor != null && monitor.running) {
@@ -230,22 +230,22 @@ public class RoomMonitorService extends Service {
         final StringBuilder body = new StringBuilder();
 
         if (monitor.running) {
-            title = "Doanh Hà (Đang chạy)";
+            title = "👾 Doanh Hà (Đang chạy) 🐸";
             
-            body.append("Ván: ").append(monitor.betRounds);
+            body.append("🐾 Ván: ").append(monitor.betRounds);
             if (monitor.getPendingRounds() > 0) {
                 body.append(" (Chờ: ").append(monitor.getPendingRounds()).append(")");
             }
             if (monitor.cumulativeBet != null) {
-                body.append(" · Cược: ").append(moneyFmt.format(monitor.cumulativeBet));
+                body.append(" · 💰 ").append(moneyFmt.format(monitor.cumulativeBet));
             }
 
             if (monitor.balanceA != null && monitor.balanceB != null) {
-                body.append("\nA: ").append(moneyFmt.format(monitor.balanceA));
-                body.append(" · B: ").append(moneyFmt.format(monitor.balanceB));
+                body.append("\n🐱 A: ").append(moneyFmt.format(monitor.balanceA));
+                body.append(" · 🐶 B: ").append(moneyFmt.format(monitor.balanceB));
             }
         } else {
-            title = "Doanh Hà (Đã dừng)";
+            title = "👽 Doanh Hà (Đã dừng)";
             body.append(monitor.status);
         }
         
