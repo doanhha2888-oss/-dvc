@@ -125,8 +125,6 @@ public final class MainActivity extends Activity {
 
     private int base, panel, ink, muted, border, blue, blueTint, violet, violetTint;
     private String tokenA = "", tokenB = "", roomText = "", playerId = "", lobbyId = "";
-    
-    // BIẾN LƯU PROXY
     private String proxyHost = "", proxyPort = "", proxyUser = "", proxyPass = "";
 
     private int betAmount = 100;
@@ -174,7 +172,6 @@ public final class MainActivity extends Activity {
         buildShell();
         styleSystemBars();
         
-        // TỰ ĐỘNG ÁP DỤNG LẠI PROXY ĐÃ LƯU
         applySavedProxy();
         
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -224,8 +221,6 @@ public final class MainActivity extends Activity {
         targetBet   = parseDouble(sp.getString("targetBet", "0"), 0);
         minBalance  = parseDouble(sp.getString("minBalance", "0"), 0);
         roomAmounts = sp.getString("roomAmounts", "");
-        
-        // ĐÃ THÊM LƯU VÀ ĐỌC PROXY ĐẦY ĐỦ
         proxyHost   = sp.getString("proxyHost", "");
         proxyPort   = sp.getString("proxyPort", "");
         proxyUser   = sp.getString("proxyUser", "");
@@ -251,7 +246,6 @@ public final class MainActivity extends Activity {
                 .putString("targetBet", String.valueOf(targetBet))
                 .putString("minBalance", String.valueOf(minBalance))
                 .putString("roomAmounts", roomAmounts)
-                // ĐÃ THÊM LƯU PROXY
                 .putString("proxyHost", proxyHost)
                 .putString("proxyPort", proxyPort)
                 .putString("proxyUser", proxyUser)
@@ -264,7 +258,7 @@ public final class MainActivity extends Activity {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         switch (selectedTheme) {
-            case 1: // CYBER DARK
+            case 1:
                 base=color("#080B0E"); panel=color("#151E30"); ink=color("#F1F5F9");
                 muted=color("#94A3B8"); border=color("#2D3748"); blue=color("#38BDF8");
                 blueTint=color("#1E293B"); violet=color("#C084FC"); violetTint=color("#2E1065"); break;
@@ -583,10 +577,15 @@ public final class MainActivity extends Activity {
 
         LinearLayout bets = card();
         bets.addView(text("Đặt cược", 16, ink, true));
+        
+        // HÀNG 1: Ván đã xong + Đang chờ (Chưa KQ) + Tổng tiền cược
         LinearLayout betRow1 = row();
-        addWeighted(betRow1, betStat("Tổng ván cược", String.valueOf(monitor.betRounds)), 0);
-        addWeighted(betRow1, betStat("Tổng tiền cược", money.format(monitor.cumulativeBet)), 8);
+        addWeighted(betRow1, betStat("Ván đã xong", String.valueOf(monitor.betRounds)), 0);
+        addWeighted(betRow1, betStat("Đang chờ", String.valueOf(monitor.getPendingRounds()), violet), 6);
+        addWeighted(betRow1, betStat("Tổng tiền cược", money.format(monitor.cumulativeBet)), 6);
         gap(bets, betRow1, 6);
+        
+        // HÀNG 2: PnL
         LinearLayout betRow2 = row();
         addWeighted(betRow2, betStat("PnL A", signedMoney(monitor.pnlA),
                 monitor.pnlA.signum() > 0 ? color("#3FB950")
@@ -595,6 +594,7 @@ public final class MainActivity extends Activity {
                 monitor.pnlB.signum() > 0 ? color("#3FB950")
                         : monitor.pnlB.signum() < 0 ? color("#F85149") : ink), 8);
         gap(bets, betRow2, 6);
+        
         if (targetBet > 0) {
             double pct = monitor.cumulativeBet.doubleValue() / targetBet * 100d;
             gap(bets, text("Mục tiêu: " + money.format(targetBet) + " · Đã đạt: " + String.format(new Locale("vi","VN"), "%.1f%%", pct), 12, muted, false), 6);
@@ -1443,4 +1443,4 @@ public final class MainActivity extends Activity {
         if (!detached && !isFinishing())
             Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
-                                                                                 }
+                    }
