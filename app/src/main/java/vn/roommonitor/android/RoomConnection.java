@@ -61,7 +61,6 @@ public class RoomConnection {
     public volatile BigDecimal pnlB = BigDecimal.ZERO;
     public volatile int betRounds = 0;
 
-    // config
     private volatile int betAmount = 100;
     private volatile double targetBet = 0;
     private volatile double minBalance = 0;
@@ -70,7 +69,6 @@ public class RoomConnection {
     private volatile String tokenA = "", tokenB = "";
     private volatile String playerId = "", lobbyId = "";
 
-    // internal
     private final Runnable onChange;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final OkHttpClient http = new OkHttpClient.Builder()
@@ -84,6 +82,7 @@ public class RoomConnection {
     private ScheduledExecutorService scheduler;
     private ExecutorService betPool;
     private volatile long lastReconnect = 0;
+    
     private final Set<String> betRoundsPlaced = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> betInfoRounds   = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> countedHandRounds = Collections.synchronizedSet(new LinkedHashSet<>());
@@ -98,7 +97,11 @@ public class RoomConnection {
 
     public RoomConnection(Runnable onChange) { this.onChange = onChange; }
 
-    // ─── static helpers ─────────────────────────────────────────
+    // ─── HÀM MỚI: ĐẾM SỐ VÁN ĐANG CHỜ KẾT QUẢ ───────────────────
+    public int getPendingRounds() {
+        return betInfoRounds.size();
+    }
+
     public static boolean validToken(String s) {
         return s != null && s.length() >= 8 && s.length() <= 2048;
     }
@@ -128,14 +131,12 @@ public class RoomConnection {
         }
     }
 
-    // ─── lifecycle ──────────────────────────────────────────────
     public void setVisible(boolean v) { visible = v; }
     public void destroy() { stop(); }
 
     public void start(String tokenA, String tokenB, Set<String> rooms,
                       String playerId, String lobbyId) {
-        start(tokenA, tokenB, rooms, playerId, lobbyId,
-                betAmount, targetBet, minBalance, "");
+        start(tokenA, tokenB, rooms, playerId, lobbyId, betAmount, targetBet, minBalance, "");
     }
 
     public synchronized void start(String tokenA, String tokenB, Set<String> rooms,
@@ -156,7 +157,7 @@ public class RoomConnection {
         this.betRoundsPlaced.clear();
         this.betInfoRounds.clear();
         this.countedHandRounds.clear();
-        this.roundOptions.clear(); // Reset lựa chọn cược
+        this.roundOptions.clear();
         this.roundToRoom.clear();
         this.channelToRoom.clear();
         this.pendingEvents.clear();
@@ -202,7 +203,6 @@ public class RoomConnection {
         pushUpdate();
     }
 
-    // ─── WebSocket ──────────────────────────────────────────────
     private void connectWs() {
         if (stopRequested) return;
         try {
@@ -355,7 +355,6 @@ public class RoomConnection {
         return null;
     }
 
-    // ─── REST mapping ───────────────────────────────────────────
     private void restSyncTick() {
         if (stopRequested) return;
         if (pendingEvents.isEmpty()) return;
@@ -425,7 +424,6 @@ public class RoomConnection {
         }
     }
 
-    // ─── Balance ────────────────────────────────────────────────
     private void balanceTick() {
         if (stopRequested) return;
         try {
@@ -434,7 +432,7 @@ public class RoomConnection {
             double b = fetchBalance(tokenB);
             if (b >= 0) { balBCache = b; balanceB = BigDecimal.valueOf(b); }
             
-            // Chỉ kiểm tra số dư khi không có ván nào đang chờ kết quả (tránh dừng nhầm)
+            // Chỉ kiểm tra số dư khi không có ván nào đang chờ kết quả
             if (betInfoRounds.isEmpty() && minBalance > 0 && balACache >= 0 && balBCache >= 0) {
                 if (balACache < minBalance || balBCache < minBalance) {
                     requestStop("Số dư thực sự dưới ngưỡng " + (long) minBalance + "đ.");
@@ -469,13 +467,11 @@ public class RoomConnection {
         } catch (Exception e) { return -1; }
     }
 
-    // ─── Heartbeat ──────────────────────────────────────────────
     private void heartbeatTick() {
         if (stopRequested || ws == null) return;
         try { ws.send("ping"); } catch (Exception ignored) {}
     }
 
-    // ─── Hand stats ─────────────────────────────────────────────
     private void recordHandOutcome(String roundId, JSONObject betOptions) {
         if (!countedHandRounds.add(roundId)) return;
         if (countedHandRounds.size() > 10000) {
@@ -493,7 +489,6 @@ public class RoomConnection {
         pushUpdate();
     }
 
-    // ─── Betting ────────────────────────────────────────────────
     private void handleRoundStart(String roomId, String roundId, String closeAtIso) {
         if (stopRequested) return;
         if (targetReached()) { requestStop("Đạt tổng cược mục tiêu."); return; }
@@ -523,7 +518,6 @@ public class RoomConnection {
 
         if (betPool == null) return;
         betPool.submit(() -> {
-            // Cược thử 1đ
             BetCall pa = placeBet(tokenA, roomId, optionA, 1);
             BetCall pb = placeBet(tokenB, roomId, optionB, 1);
             if (!pa.ok && !pb.ok) {
@@ -545,7 +539,6 @@ public class RoomConnection {
                     return;
                 }
             }
-            // Lưu lại lựa chọn A và B cho ván này để chút nữa tính PnL
             roundOptions.put(roundId, new String[]{optionA, optionB});
             betInfoRounds.add(roundId);
             journal("🔥 Cược OK " + shortRoom(roomId) + " #" + tail(roundId));
@@ -555,14 +548,12 @@ public class RoomConnection {
     private void handleRoundClose(String roomId, String roundId, JSONObject result) {
         if (!betInfoRounds.remove(roundId)) return;
         
-        // Lấy lại lựa chọn cược của ván này
         String[] opts = roundOptions.remove(roundId);
         String optA = (opts != null) ? opts[0] : PLAYER;
         String optB = (opts != null) ? opts[1] : BANKER;
 
         int amount = roomAmounts.getOrDefault(roomId, betAmount);
         
-        // Tính kết quả cho A và B dựa trên lựa chọn thực tế của họ
         Double outA = toPayout(result, optA);
         Double outB = toPayout(result, optB);
 
@@ -632,7 +623,6 @@ public class RoomConnection {
         }
     }
 
-    // ─── helpers ────────────────────────────────────────────────
     private static Map<String, Integer> parseRoomAmounts(String raw) {
         Map<String, Integer> out = new HashMap<>();
         if (raw == null) return out;
@@ -705,7 +695,6 @@ public class RoomConnection {
         return (v.signum() >= 0 ? "+" : "") + v.toPlainString();
     }
 
-    // ─── Load rooms ─────────────────────────────────────────────
     public void loadRooms(String token, Consumer<List<String>> onOk, Consumer<String> onErr) {
         if (token == null || token.isEmpty()) { onErr.accept("Token rỗng."); return; }
         loadingRooms = true;
@@ -757,4 +746,4 @@ public class RoomConnection {
             }
         }).start();
     }
-                            }
+            }
